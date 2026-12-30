@@ -1,7 +1,7 @@
 # Health endpoint
 
 ## Problem
-Nobody can see from outside whether the service runs. After this, one request answers it.
+Nobody can see from outside whether the service runs. After this, one request answers it. (Reworked.)
 
 ## Must never
 | Must never | Mechanism | Criterion |
