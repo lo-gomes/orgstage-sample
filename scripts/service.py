@@ -2,6 +2,7 @@
 
 The running service holds a lock on build/service.lock, and the file holds its number. So a number left behind by a
 service that has ended, or copied from another folder, is never used."""
+import contextlib
 import fcntl
 import http.client
 import json
@@ -39,7 +40,8 @@ def stop():
             lock.seek(0)
             number = lock.read()
         if number and n in (0, 50):
-            os.kill(int(number), signal.SIGTERM if n == 0 else signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError):  # it has just ended by itself
+                os.kill(int(number), signal.SIGTERM if n == 0 else signal.SIGKILL)
         time.sleep(0.1)
     sys.exit("the service does not stop")
 
