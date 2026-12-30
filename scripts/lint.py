@@ -10,7 +10,8 @@ for folder in sys.argv[1:]:
         for n, line in enumerate(text.split("\n"), 1):
             if "\t" in line or line != line.rstrip() or len(line) > 120:
                 bad.append(f"{f}:{n}: a tab, a space at the end, or more than 120 characters")
-        tree = ast.parse(text)
+        tree = ast.parse(text, str(f))
+        compile(tree, str(f), "exec")
         used = {x.id for x in ast.walk(tree) if isinstance(x, ast.Name)}
         for x in ast.walk(tree):
             if isinstance(x, (ast.Import, ast.ImportFrom)):

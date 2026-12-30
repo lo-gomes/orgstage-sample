@@ -1,5 +1,8 @@
 .PHONY: install test lint smoke run-background stop
 PY ?= python3
+# no compiled code is kept or read: after two quick changes of the same size it would be the wrong one
+export PYTHONDONTWRITEBYTECODE := 1
+export PYTHONPYCACHEPREFIX := $(CURDIR)/build/no-bytecode
 export PYTHONPATH := $(CURDIR)/build/packages:$(PYTHONPATH)
 
 install:
@@ -10,7 +13,6 @@ test:
 	$(PY) -m pytest -q --junitxml=build/junit.xml
 
 lint:
-	$(PY) -m compileall -q service tests scripts
 	$(PY) scripts/lint.py service tests scripts
 
 # starts the service and returns once it answers
