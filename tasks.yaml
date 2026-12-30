@@ -24,3 +24,24 @@ tasks:
     hard_reason: "one fixed answer, none of the kinds applies"
     live_command: "curl -fsS http://127.0.0.1:8080/healthz"
     expected_lines: 40
+  - key: T2
+    kind: change
+    title: Settle the slash
+    slice: S1
+    criteria: [1]
+    points: [{"finding": "f354d30e-a4b8-4a3a-8aa0-67af814ef2d9", "words": "The first section can be said more clearly."}]
+    depends_on: [T1]
+    files: [service/app.py]
+    test_files: [tests/test_slash.py]
+    new_packages: []
+    stubs: []
+    interfaces: { takes: [], gives: [] }
+    design_parts: [Surface]
+    behaviours:
+      - { behaviour: "the slash behind the path is settled", kind: new, replaces: [], fails_without: "nothing about it", places: [service/app.py], test: test_the_slash_is_settled }
+    review_focus: []
+    hard: false
+    hard_kinds: []
+    hard_reason: "a word, none of the kinds applies"
+    live_command: "curl -fsS http://127.0.0.1:8080/healthz"
+    expected_lines: 10
