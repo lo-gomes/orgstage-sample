@@ -30,3 +30,5 @@ def serve(host="127.0.0.1", port=8080):
     with ThreadingHTTPServer((host, port), Handler) as server:
         print(f"listening on {host}:{server.server_port}", flush=True)
         server.serve_forever()
+
+# "/healthz/" stays unknown
