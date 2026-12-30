@@ -35,3 +35,4 @@ def test_the_slash_is_settled():
     with open("service/app.py") as f:
         assert "/healthz/" in f.read()
 # settled for bf8ca38f
+# settled for d987a58a
