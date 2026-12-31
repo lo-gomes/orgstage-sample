@@ -7,7 +7,9 @@ GREETING = {"message": "hello from the sample service"}
 
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/":
+        if self.requestline.split()[1] == "/healthz":
+            self.answer(200, {"status": "ok"})
+        elif self.path == "/":
             self.answer(200, GREETING)
         else:
             self.answer(404, {"error": "not found"})
