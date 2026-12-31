@@ -2,6 +2,7 @@ import http.client
 import json
 import queue
 import runpy
+import socket
 import threading
 from http.server import ThreadingHTTPServer
 
@@ -45,13 +46,17 @@ def test_health_response_and_repeat(port):
 
 
 # Criterion 4: prefix matching or query normalization makes these paths succeed.
-@pytest.mark.parametrize("path", ["/nothing", "/healthz?x=1", "/healthz/", "/healthz-extra"])
+@pytest.mark.parametrize(
+    "path",
+    ["/nothing", "/healthz?x=1", "/healthz/", "/healthz-extra",
+     "/x/healthz", "/HEALTHZ", "/?x=1"],
+)
 def test_other_get_paths_remain_not_found(port, path):
     assert get(port, path) == (404, "application/json", {"error": "not found"})
 
 
 # Criterion 5: implementing a method handler changes the existing 501 response.
-@pytest.mark.parametrize("method", ["HEAD", "POST"])
+@pytest.mark.parametrize("method", ["HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
 @pytest.mark.parametrize("path", ["/", "/healthz", "/healthz?x=1", "/nothing"])
 def test_other_methods_remain_unsupported(port, method, path):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
@@ -64,9 +69,25 @@ def test_other_methods_remain_unsupported(port, method, path):
         if method == "HEAD":
             assert body == b""
         else:
-            assert b"Unsupported method ('POST')" in body
+            assert f"Unsupported method ('{method}')".encode() in body
     finally:
         connection.close()
+
+
+# Criterion 5: a HEAD handler that writes a body must not go unnoticed.
+@pytest.mark.parametrize("path", ["/", "/healthz", "/healthz?x=1", "/nothing"])
+def test_criterion_5_head_wire_body_empty(port, path):
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+        connection.sendall(f"HEAD {path} HTTP/1.0\r\nHost: localhost\r\n\r\n".encode())
+        chunks = []
+        while True:
+            chunk = connection.recv(4096)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    headers, body = b"".join(chunks).split(b"\r\n\r\n", 1)
+    assert headers.startswith(b"HTTP/1.0 501 ")
+    assert body == b""
 
 
 def test_an_unknown_path_is_not_found(port):
