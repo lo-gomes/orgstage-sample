@@ -20,42 +20,95 @@ When this ships, whoever watches the service gets a fixed answer from `GET /heal
 
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
-| The answer of the existing endpoint `GET /` changes | P3 | 2 |
-| A path that is not found today, other than `/healthz`, gets another answer | P3 | 3 |
+| The answer of the existing endpoint `GET /` changes | The branch for `/` stays first in `Handler.do_GET` and is not edited, nor are `GREETING` and `Handler.answer`; the new branch is reached only when the path is not `/` | 2 |
+| A path that is not found today, other than `/healthz`, gets another answer | The new branch compares the whole path, query included, with `==`; everything else still falls into the unedited `else` that answers 404 | 3 |
 
 ## External behavior
 <!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
      What only the operator could answer: `doc`, evidence `operator, AD-004: "<their words>"`. -->
 
-None - P3
+| Behavior relied on | Verified by | Evidence |
+| --- | --- | --- |
+| Python's `http.server` hands the service the path with its query, so `/healthz?x=1` is not equal to `/healthz` | sandbox | 2026-12-31, Python 3.12.3, the service with the planned branch in a throwaway copy: `/healthz?x=1`, `/healthz?` and `/?x=1` → 404. https://docs.python.org/3/library/http.server.html: "If the query component of the URL is present, then `path` includes the query." |
+| It reduces slashes repeated at the start to one before the service compares | sandbox | 2026-12-31, same run: `//healthz` and `///healthz` → 200 `{"status": "ok"}`, `//` → the greeting. Source: `/usr/lib/python3.12/http/server.py:341-342` |
+| It answers a method without a `do_` function with 501 | sandbox | 2026-12-31, same run: `HEAD /healthz` and `POST /healthz` → 501, before and after the change |
+| `ThreadingHTTPServer` answers each connection in its own thread | sandbox | 2026-12-31, same run: `GET /healthz` → 200 while another client held an open connection and sent nothing |
 
 ## Existing tools
 <!-- [P3] added. Open source first, then paid. The spec writer names what it found under Sources. -->
 
 | Tool | Tried or read | Licence | Used, or why not |
 | --- | --- | --- | --- |
+| Python's `http.server` | Read its documentation and the 3.12.3 source; ran it | PSF License 2 | Used, already in place. It has no health route, so the service adds one branch |
+| `py-healthcheck` 1.10.1 | Installed and ran `HealthCheck().run()` on 2026-12-31 | MIT | Not used. Its answer is `{"hostname": …, "status": "success", "timestamp": …, "results": []}`, which breaks criterion 1. Its routes are made for Flask and Tornado, and it would be the service's first runtime package |
+| Paid uptime services | Not tried | - | Not used. They call a health address; they do not provide one |
 
 ## Shape
 <!-- [P3] numbered path with (exists)/(new) · `sequenceDiagram` or `flowchart` with the same names · `erDiagram` with a `New:` line,
      or `Data: none - <why>` · states, or `States: none - <why>` · **Changes underneath** with the row `shared code` naming every caller -->
+
+This reuses `Handler.answer`, which already writes status, `Content-Type`, `Content-Length` and JSON.
+The rule that picks the answer runs in `Handler.do_GET`, which `tests/test_app.py` reaches through real HTTP calls.
+
+1. `GET <path>` -> `http.server` (exists) - reads the request, reduces slashes repeated at the start to one, hands on the path with its query
+2. `Handler.do_GET` (exists) - compares the whole path: `/` → 200 and the greeting; `/healthz` → 200 and `{"status": "ok"}` (door 1); anything else → 404 and `{"error": "not found"}`
+3. `Handler.answer` (exists) - out: status, headers and the JSON body; nothing is stored
+
+```mermaid
+flowchart LR
+    C[client] -->|"1. GET path"| H[http.server]
+    H -->|"2. path with query"| D{Handler.do_GET}
+    D -->|"/"| G["200 greeting"]
+    D -->|"/healthz (new)"| K["200 status ok"]
+    D -->|"anything else"| N["404 not found"]
+    G --> A["3. Handler.answer"]
+    K --> A
+    N --> A
+    A --> C
+```
+
+Data: none - the answer is a fixed text and nothing is read or stored
+
+States: none - the service holds no state, and the feature reads nothing from outside
+
+**Changes underneath**
+
+| Front | What changes |
+| --- | --- |
+| domain | `/healthz` was a path that is not found, now it is found - nobody in the repository calls it today (`grep -rn healthz .` finds nothing) |
+| stored data | nothing to migrate |
+| readers | `README.md`: the table gets the row below, between the row for `GET /` and the row for any other path (A1) |
+| shared code | `Handler.do_GET` gets one more branch - callers (`grep -rnE "do_GET\|Handler" service scripts tests`): only `http.server`, through `serve` (`service/app.py:28`); `tests/test_app.py:58` names `Handler` and stays right. `scripts/service.py:24` calls `GET /`, whose answer stays (criterion 2) |
+
+The new row of `README.md`, word for word:
+
+```
+| `GET /healthz` | 200, `{"status": "ok"}` |
+```
 
 ## Surface
 <!-- [P3] HTTP routes only. A program without routes: `None - no route; see Commands` -->
 
 | Route | In | Out | Status | Who |
 | --- | --- | --- | --- | --- |
+| `GET /healthz` | nothing | `{"status": "ok"}` as `application/json` | `200` | anyone who reaches 127.0.0.1:8080, as for `GET /` |
 
 ## Commands
 <!-- [P3] added. Only what the criteria already promise, in one place. -->
 
-| Command | Arguments and input | Output | Exit codes |
-| --- | --- | --- | --- |
+None - no command is added or changed; see Surface
 
 ## Landing
 <!-- [P3] one-way doors with the literal shape and the rejected way, or `None - <why nothing here is one-way>` -->
 
 | One-way door | Literal shape | Alternative rejected |
 | --- | --- | --- |
+| 1. The address and answer that watchers bind to | `GET /healthz` → 200, `{"status": "ok"}`, no further field | The answer of `py-healthcheck`: it adds host name, time and results, which criterion 1 calls wrong |
+
+- Nothing else in this change is hard to reverse
+- How it is built: one more `elif` in `Handler.do_GET`. Two other ways were dropped:
+  - A table of paths and answers would rewrite the working branches for `/` and 404 to add a single path.
+  - Taking the path apart with `urllib.parse` would drop the query, so `/?x=1` would answer 200 instead of 404 (criterion 3).
 
 ## Criteria
 <!-- [P1] numbered through all slices, never renumbered; a later round appends -->
@@ -76,6 +129,17 @@ None - P3
 
 | Case | Expected result, or criterion |
 | --- | --- |
+| Time and dates | Do not matter: the body holds no time and nothing expires |
+| Overlap and races | Each call gets the answer of criterion 1; there is no shared state. Seen: 100 calls, 20 at a time, all the same |
+| Errors and refusals | The new branch has no step that can fail. `HEAD` and `POST` on `/healthz` answer 501, as today |
+| Service has ended | Nobody answers: the connection is refused, and `curl` ends with exit code 7. That is the signal that the service is down |
+| Another client hangs | `GET /healthz` still answers 200, because each connection has its own thread |
+| Limits and sizes | A request line over 65,536 bytes gets 414 from `http.server`, as today |
+| Near misses: `/healthz/`, `/healthz?x=1`, `/healthz?`, `/healthz/x`, `/healthzz`, `/HEALTHZ`, `/%68ealthz` | 404, criterion 3 |
+| Repeated slashes at the start: `//healthz`, `//` | The answers of criteria 1 and 2 |
+| Full address in the request line: `GET http://127.0.0.1/healthz` | 404 as today, criterion 3: the path handed on is not exactly `/healthz` |
+| Malformed request line | Refused by `http.server` before the service sees it, as today |
+| Second run | The same call gets the same answer; `make run-background` run again restarts the service, as today |
 
 ## Forgotten requirements
 <!-- [P1] added. All nine rows stay. -->
