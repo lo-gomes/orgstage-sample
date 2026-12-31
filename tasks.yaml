@@ -1,0 +1,26 @@
+estimate: { expected: {tokens: 1000, usd: 0, hours: 1, sessions: 12}, at_most: {tokens: 5000000, usd: 0, hours: 2, sessions: 30}, depends_on: "nothing" }
+decisions: []
+no_code: {}
+tasks:
+  - key: T1
+    kind: change
+    title: Answer GET /healthz (Trial with a scripted model - tests and code refused once. SCENARIO low-tests)
+    slice: S1
+    criteria: [1, 2]
+    points: []
+    depends_on: []
+    files: [service/app.py]
+    test_files: [tests/test_health.py]
+    new_packages: []
+    stubs: []
+    interfaces: { takes: [], gives: ["GET /healthz"] }
+    design_parts: [Surface]
+    behaviours:
+      - { behaviour: "GET /healthz answers 200 with status ok", kind: new, replaces: [], fails_without: "404", places: [service/app.py], test: test_healthz_answers_ok }
+      - { behaviour: "GET / still greets", kind: guard, replaces: [], fails_without: "another greeting", places: [service/app.py], test: test_greeting_is_unchanged }
+    review_focus: []
+    hard: false
+    hard_kinds: []
+    hard_reason: "one fixed answer, none of the kinds applies"
+    live_command: "curl -fsS http://127.0.0.1:8080/healthz"
+    expected_lines: 40
