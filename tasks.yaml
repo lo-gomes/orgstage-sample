@@ -1,7 +1,7 @@
 estimate:
-  expected: {tokens: 1770000, usd: 60, hours: 5, sessions: 38}
-  at_most: {tokens: 2600000, usd: 150, hours: 10, sessions: 56}
-  depends_on: "Whole ticket, including the 1115014 tokens and 24 sessions already used. At least 33 sessions and about 1533144 tokens are needed if nothing is refused; that is about 46500 tokens a session. Expected allows 5 refused or repair sessions, the most allows 23. It depends mainly on how often tests and reviews are refused; the first round went over because the tests grew far past the plan. Dollars are scaled from the first estimate and not checked against rates. Hours are rough and depend on review and check waiting time, not on people."
+  expected: {tokens: 2600000, usd: 88, hours: 7, sessions: 52}
+  at_most: {tokens: 3400000, usd: 196, hours: 12, sessions: 68}
+  depends_on: "Whole ticket, including the 1938890 tokens and 39 sessions already used. At least 48 sessions and about 2386326 tokens are needed if nothing is refused; that is about 49700 tokens a session. Expected allows 4 refused or repair sessions, the most allows 20. It depends mainly on how often the plan, the tests and the reviews are refused. Dollars and hours are scaled from the last estimate, not measured."
 decisions: []
 no_code: {}
 tasks:
@@ -68,3 +68,47 @@ tasks:
     hard_reason: "One stateless comparison in the existing handler; no new process, concurrency mechanism, parsing, security boundary, or shared state."
     live_command: "make run-background && curl -i http://127.0.0.1:8080/healthz"
     expected_lines: 90
+  - key: T2
+    kind: tests_only
+    title: Hold the existing answers that no test fixes yet
+    slice: S1
+    criteria: [3, 4, 5]
+    points: []
+    depends_on: [T1]
+    files: [service/app.py]
+    test_files: [tests/test_app.py]
+    new_packages: []
+    stubs: []
+    interfaces:
+      takes: ["From tests/test_app.py, all unchanged: fixture port; send(port, request_line), which returns (list with the status code, content type, body bytes) and always sends Connection: close. The program is right as it stands: service/app.py is listed only in case a test shows that it is wrong."]
+      gives: ["Three new tests in tests/test_app.py. Nothing else changes; every existing test stays as it is."]
+    design_parts: [Must never, External behavior, Edge cases]
+    behaviours:
+      - behaviour: "GET // and GET /// return 200, application/json and {'message': 'hello from the sample service'} (AD-908). One parametrized test."
+        kind: guard
+        replaces: []
+        fails_without: "Comparing the root with the path as sent, self.requestline.split()[1] == '/', turns both into 404. All 53 existing tests pass with that fault."
+        places: ["service/app.py Handler.do_GET"]
+        test: test_paths_of_slashes_only_keep_the_greeting
+      - behaviour: "GET /, GET /nothing and POST /, each sent as HTTP/1.1 with a Host header and without a Connection header, get a status line that begins with HTTP/1.0 and 200, 404 or 501, and the server then closes the connection. The test reads the raw socket to its end, with a timeout. One parametrized test."
+        kind: guard
+        replaces: []
+        fails_without: "Setting protocol_version = 'HTTP/1.1' on Handler changes the status line of all three and leaves the connection open after the two GET answers. All 53 existing tests pass with that fault."
+        places: ["service/app.py Handler"]
+        test: test_existing_answers_are_http_1_0_and_end_the_connection
+      - behaviour: "GET /healthz#x, GET /#x and GET /? (the root with an empty query), sent over a raw socket, return 404, application/json and {'error': 'not found'}. One parametrized test."
+        kind: guard
+        replaces: []
+        fails_without: "Cutting the fragment off before comparing answers /healthz#x and /#x with 200. Passing the path through urlsplit(...).geturl() answers /? with 200. All 53 existing tests pass with either fault."
+        places: ["service/app.py Handler.do_GET"]
+        test: test_a_fragment_or_an_empty_query_is_not_cut_off
+    review_focus:
+      - {risk: "The connection test uses send(), whose Connection: close header hides a connection that would stay open", test: test_existing_answers_are_http_1_0_and_end_the_connection}
+      - {risk: "The test checks only the end of the connection. POST / is closed by the server's error page even under HTTP/1.1, so only its status line shows the fault", test: test_existing_answers_are_http_1_0_and_end_the_connection}
+      - {risk: "Only // is tested, or 404 is expected for it as the older AD-905 text suggests", test: test_paths_of_slashes_only_keep_the_greeting}
+      - {risk: "Only /healthz#x is tested, so a change to the root comparison stays unseen", test: test_a_fragment_or_an_empty_query_is_not_cut_off}
+    hard: false
+    hard_kinds: []
+    hard_reason: "Three parametrized tests against the program as it stands; the program does not change."
+    live_command: null
+    expected_lines: 35

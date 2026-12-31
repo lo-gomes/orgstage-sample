@@ -15,7 +15,7 @@ After this change a caller can obtain the requested affirmative response without
 
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
-| Existing endpoints change their responses. | One branch in `do_GET` compares the path as the caller sent it: `self.requestline.split()[1] == "/healthz"`. `self.path` is not used for it, because the standard library has already shortened `//healthz` to `/healthz` there. Root, fallback, `answer` and the dispatch of all other methods stay as they are; no other `do_*` is added. | 3, 4, 5 |
+| Existing endpoints change their responses. | One branch in `do_GET` compares the path as the caller sent it: `self.requestline.split()[1] == "/healthz"`. `self.path` is not used for it, because the standard library has already shortened `//healthz` to `/healthz` there. Root, fallback, `answer` and the dispatch of all other methods stay as they are; no other `do_*` is added. `Handler` does not set `protocol_version`, so answers stay HTTP/1.0 and the server ends the connection after each. | 3, 4, 5 |
 
 ## External behavior
 <!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
@@ -27,6 +27,8 @@ No third-party system is involved. The design relies on this behavior of Python'
 | --- | --- | --- |
 | `self.path` has its leading slashes shortened to one before `do_GET` runs, so `//healthz` arrives there as `/healthz`. | test | Python 3.12.3, `http/server.py:341-342`. 2026-12-31: with a `self.path` branch, `GET //healthz` answered 200 and `test_other_get_paths_remain_not_found` failed. |
 | `self.requestline` holds the line as sent. The parser cuts it with a bare `split()` and refuses anything but two or three words, so `split()[1]` always exists in `do_GET` and is the path as sent. | test | Python 3.12.3, `http/server.py:281-284,322-326`. 2026-12-31: with this branch `GET /healthz` answered 200 and `GET //healthz` 404, also with tabs or two spaces between the words. |
+| `protocol_version` is `HTTP/1.0` unless the handler sets it. The status line then says HTTP/1.0 and the server closes the connection after one answer, also when the caller sent HTTP/1.1 without `Connection: close`. | test | Python 3.12.3, `http/server.py:280,313-314,634`. 2026-12-31: `GET /`, `GET /nothing` and `POST /` did so on the shipped program. With `HTTP/1.1` set, the two GET connections stayed open. |
+| `self.path` keeps a fragment and an empty query as the caller sent them. | test | 2026-12-31, raw requests to the shipped program: `/healthz#x`, `/#x` and `/?` answered 404. |
 
 ## Existing tools
 <!-- [P3] added. Open source first, then paid. The spec writer names what it found under Sources. -->
@@ -110,7 +112,9 @@ None - no command interface is added or changed.
 | --- | --- |
 | Time and dates | No time-dependent decision; every reachable request follows criteria 1-5. |
 | Overlap and races | Independent requests return their specified responses; no shared feature state is added. |
-| More than one leading slash | `GET //healthz` and `GET ///healthz` stay 404 (criterion 4, AD-904). `GET //` keeps today's 200 with the greeting; no test fixes it (AD-905). |
+| More than one leading slash | `GET //healthz` and `GET ///healthz` stay 404 (criterion 4, AD-904). `GET //` and `GET ///` keep today's 200 with the greeting; T2 fixes this with a test (criterion 4, AD-908). |
+| Fragment or empty query in the path | `GET /healthz#x`, `GET /#x` and `GET /?` stay 404 (criterion 4). |
+| HTTP version and end of the connection | An HTTP/1.1 request without `Connection: close` still gets an HTTP/1.0 status line, and the server then closes the connection (criterion 5). |
 | Errors and refusals | Other GET paths return criterion 4; other methods keep existing behavior under criterion 5. |
 | Process ends or hangs | No new lifecycle or retry behavior; an unavailable service cannot return a health response. Existing process behavior remains unchanged. |
 | Limits and sizes | No feature-specific input or new limit; existing HTTP server limits apply before `do_GET` runs and remain unchanged; no test needed. |
