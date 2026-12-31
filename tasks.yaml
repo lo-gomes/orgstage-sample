@@ -1,7 +1,7 @@
 estimate:
-  expected: {tokens: 279744, usd: 10, hours: 4, sessions: 12}
-  at_most: {tokens: 500000, usd: 30, hours: 10, sessions: 21}
-  depends_on: "Includes 3 sessions and 69936 tokens already used, this plan and review, four task sessions, and three feature sessions. Allows nine refused or repair rounds. Dollar estimates are rough, not rate-verified; actual cost depends on provider rates, token mix, and cache usage. Hours depend on review and check latency."
+  expected: {tokens: 1770000, usd: 60, hours: 5, sessions: 38}
+  at_most: {tokens: 2600000, usd: 150, hours: 10, sessions: 56}
+  depends_on: "Whole ticket, including the 1115014 tokens and 24 sessions already used. At least 33 sessions and about 1533144 tokens are needed if nothing is refused; that is about 46500 tokens a session. Expected allows 5 refused or repair sessions, the most allows 23. It depends mainly on how often tests and reviews are refused; the first round went over because the tests grew far past the plan. Dollars are scaled from the first estimate and not checked against rates. Hours are rough and depend on review and check waiting time, not on people."
 decisions: []
 no_code: {}
 tasks:
@@ -12,46 +12,59 @@ tasks:
     criteria: [1, 2, 3, 4, 5]
     points: []
     depends_on: []
-    files: [service/app.py]
+    files: [service/app.py, README.md]
     test_files: [tests/test_app.py]
     new_packages: []
     stubs: []
     interfaces:
-      takes: ["Existing service.app.Handler.do_GET(self), Handler.answer(self, status, body), and serve(host='127.0.0.1', port=8080)."]
-      gives: ["GET /healthz: HTTP 200, application/json, JSON object {'status': 'ok'}; no new Python interface."]
-    design_parts: [Must never, Shape, Surface, Landing, Edge cases, Live test]
+      takes: ["Existing service.app.Handler.do_GET(self), Handler.answer(self, status, body), and serve(host='127.0.0.1', port=8080). Existing fixture port and helper get(port, path) in tests/test_app.py; both stay as they are."]
+      gives: ["GET /healthz: HTTP 200, application/json, JSON object {'status': 'ok'}; no new Python interface. One row for it in the table of README.md."]
+    design_parts: [Must never, External behavior, Shape, Surface, Landing, Edge cases, Live test]
     behaviours:
-      - behaviour: "GET /healthz returns status 200, content type application/json and exactly the JSON object {'status': 'ok'}, including on repeat requests."
+      - behaviour: "GET /healthz returns status 200, content type application/json and exactly the JSON object {'status': 'ok'}, and the same again on a second request."
         kind: new
         replaces: []
         fails_without: "The existing fallback returns 404 and the not-found object."
         places: ["service/app.py Handler.do_GET", "running HTTP service"]
         test: test_health_response_and_repeat
-      - behaviour: "GET / returns 200, application/json and {'message': 'hello from the sample service'}."
+      - behaviour: "GET /healthz gives the same health answer when the words of the request line are separated by tabs or by two spaces, which the server accepts. Needs a raw socket; one parametrized test with these two spacings is enough."
+        kind: new
+        replaces: []
+        fails_without: "The existing fallback returns 404. A branch that cuts the request line with split(' ') misses the path or raises an error."
+        places: ["service/app.py Handler.do_GET"]
+        test: test_health_however_the_request_line_is_spaced
+      - behaviour: "GET / returns 200, application/json and {'message': 'hello from the sample service'}. The existing test already covers it and stays as it is."
         kind: guard
         replaces: []
         fails_without: "A wrong routing or response-helper change can alter the existing greeting; this guard already passes."
         places: ["service/app.py Handler.do_GET", "running HTTP service"]
         test: test_root_greets
-      - behaviour: "GET for every other path remains 404, application/json and {'error': 'not found'}; in particular /nothing, /healthz?x=1, /healthz/, and /healthz-extra are not health."
+      - behaviour: "GET for every other path remains 404, application/json and {'error': 'not found'}. One parametrized test with /nothing, /healthz?x=1, /healthz?, /healthz/, /healthz-extra, /?x=1, //healthz and ///healthz. GET // is not tested (AD-905)."
         kind: guard
         replaces: []
-        fails_without: "A prefix match, query normalization, or altered fallback would incorrectly return health or otherwise change the error; the guard passes before the change."
+        fails_without: "A prefix match, a normalized query, or a branch on self.path, which has its leading slashes shortened, answers one of these with 200; the guard passes before the change."
         places: ["service/app.py Handler.do_GET", "running HTTP service"]
         test: test_other_get_paths_remain_not_found
-      - behaviour: "All non-GET methods and paths retain the existing server behavior, including HEAD and POST on /, /healthz, /healthz?x=1 and /nothing: unsupported methods return their existing 501 HTML responses, with HEAD body empty."
+      - behaviour: "GET / keeps its 200 greeting and GET //healthz its 404 when the words of the request line are separated by tabs or by two spaces."
         kind: guard
         replaces: []
-        fails_without: "Adding method handlers or changing generic dispatch would alter existing responses; the guard passes before the change."
+        fails_without: "A branch that cuts the request line with split(' ') raises an error on tabs, so the existing answer is lost; the guard passes before the change."
+        places: ["service/app.py Handler.do_GET"]
+        test: test_existing_answers_however_the_request_line_is_spaced
+      - behaviour: "HEAD, POST, PUT, DELETE, PATCH and OPTIONS on /, /healthz, /healthz?x=1 and /nothing keep the server's 501 answer with content type text/html;charset=utf-8. The body is empty for HEAD, read from the raw socket, and not empty for the others. The wording of the page belongs to the standard library and is not compared."
+        kind: guard
+        replaces: []
+        fails_without: "Adding do_HEAD, do_POST or another method handler changes the 501; the guard passes before the change."
         places: ["service/app.py Handler", "running HTTP service"]
         test: test_other_methods_remain_unsupported
     review_focus:
-      - {risk: "Wrong status, JSON or content type, or non-repeatable result", test: test_health_response_and_repeat}
+      - {risk: "The branch uses self.path, so GET //healthz changes from 404 to 200", test: test_other_get_paths_remain_not_found}
+      - {risk: "The request line is cut at single spaces, so tabs or two spaces break the health answer", test: test_health_however_the_request_line_is_spaced}
       - {risk: "Prefix or query matching broadens the route", test: test_other_get_paths_remain_not_found}
-      - {risk: "Root changes when adding the branch", test: test_root_greets}
-      - {risk: "New handling of non-GET methods changes existing behavior", test: test_other_methods_remain_unsupported}
+      - {risk: "New handling of other methods changes the 501 or sends a body after HEAD", test: test_other_methods_remain_unsupported}
+      - {risk: "The tests grow past the task. HTTP versions, malformed requests, header limits, framing and overlapping requests are existing server behaviour that this branch cannot reach, and get no test; the health test is the one that must hold", test: test_health_response_and_repeat}
     hard: false
     hard_kinds: []
-    hard_reason: "One stateless branch in the existing handler; no new process, concurrency mechanism, parsing, security boundary, or shared state."
+    hard_reason: "One stateless comparison in the existing handler; no new process, concurrency mechanism, parsing, security boundary, or shared state."
     live_command: "make run-background && curl -i http://127.0.0.1:8080/healthz"
-    expected_lines: 60
+    expected_lines: 90

@@ -15,20 +15,25 @@ After this change a caller can obtain the requested affirmative response without
 
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
-| Existing endpoints change their responses. | Add an exact `self.path == "/healthz"` branch only in `do_GET`; leave root, fallback, response helper, and all other method dispatch unchanged. Regression tests cover root, other paths and methods. | 3, 4, 5 |
+| Existing endpoints change their responses. | One branch in `do_GET` compares the path as the caller sent it: `self.requestline.split()[1] == "/healthz"`. `self.path` is not used for it, because the standard library has already shortened `//healthz` to `/healthz` there. Root, fallback, `answer` and the dispatch of all other methods stay as they are; no other `do_*` is added. | 3, 4, 5 |
 
 ## External behavior
 <!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
      What only the operator could answer: `doc`, evidence `operator, AD-004: "<their words>"`. -->
 
-None - no third-party system is involved.
+No third-party system is involved. The design relies on this behavior of Python's own `http.server`:
+
+| Behavior relied on | Verified by | Evidence |
+| --- | --- | --- |
+| `self.path` has its leading slashes shortened to one before `do_GET` runs, so `//healthz` arrives there as `/healthz`. | test | Python 3.12.3, `http/server.py:341-342`. 2026-12-31: with a `self.path` branch, `GET //healthz` answered 200 and `test_other_get_paths_remain_not_found` failed. |
+| `self.requestline` holds the line as sent. The parser cuts it with a bare `split()` and refuses anything but two or three words, so `split()[1]` always exists in `do_GET` and is the path as sent. | test | Python 3.12.3, `http/server.py:281-284,322-326`. 2026-12-31: with this branch `GET /healthz` answered 200 and `GET //healthz` 404, also with tabs or two spaces between the words. |
 
 ## Existing tools
 <!-- [P3] added. Open source first, then paid. The spec writer names what it found under Sources. -->
 
 | Tool | Tried or read | Licence | Used, or why not |
 | --- | --- | --- | --- |
-| Python standard library `http.server` and `json` | Existing implementation `service/app.py:2-21`; [HTTP server documentation](https://docs.python.org/3/library/http.server.html) describes method dispatch and query-inclusive `path`. | [PSF License v2](https://docs.python.org/3/license.html) | Reuse existing server and JSON helper; no new framework or paid tool needed. Documentation warns `http.server` is not recommended for production; changing the existing server is outside this request. |
+| Python standard library `http.server` and `json` | Existing implementation `service/app.py:2-21`; [HTTP server documentation](https://docs.python.org/3/library/http.server.html) describes method dispatch, `requestline` and query-inclusive `path`. | [PSF License v2](https://docs.python.org/3/license.html) | Reuse existing server and JSON helper; no new framework or paid tool needed. Documentation warns `http.server` is not recommended for production; changing the existing server is outside this request. |
 
 ## Shape
 <!-- [P3] numbered path with (exists)/(new) · `sequenceDiagram` or `flowchart` with the same names · `erDiagram` with a `New:` line,
@@ -37,7 +42,7 @@ None - no third-party system is involved.
 Reuse the existing standard-library HTTP server and JSON response helper. The exact-match rule runs in `Handler.do_GET`, reached by the existing HTTP tests.
 
 1. `service/__main__.py` (exists) calls `service/app.py` (exists) `serve`, which starts the threaded server.
-2. The server dispatches GET to `service/app.py` (exists) `Handler.do_GET`; only exact `/healthz` selects the fixed health body.
+2. The server dispatches GET to `service/app.py` (exists) `Handler.do_GET`; only a path sent exactly as `/healthz` selects the fixed health body.
 3. `service/app.py` (exists) `Handler.answer` sends the JSON response; existing root and fallback paths remain unchanged.
 
 ```mermaid
@@ -58,7 +63,8 @@ States: none - requests have no feature-owned or external state.
 
 | Front | What changes |
 | --- | --- |
-| shared code | `Handler.do_GET` adds one exact path. `grep -R -n -E '\b(answer\|do_GET\|Handler\|serve)\b' service tests scripts` (exit 0): the server in `service/app.py:28` dispatches to `Handler`; `tests/test_app.py:58` checks that handler, and the test fixture at `tests/test_app.py:25` and `service/__main__.py:4` call `serve`. `Handler.answer` remains unchanged; its existing callers are `service/app.py:11,13`. The root smoke caller is `scripts/service.py:20-28,76-84`. Criteria 1-5 cover the request behavior. |
+| shared code | `Handler.do_GET` adds one exact path, read from `self.requestline`. `grep -R -n -E '\b(answer\|do_GET\|Handler\|serve)\b' service tests scripts` (exit 0): the server in `service/app.py:28` dispatches to `Handler`; `tests/test_app.py:58` checks that handler, and the test fixture at `tests/test_app.py:25` and `service/__main__.py:4` call `serve`. `Handler.answer` remains unchanged; its existing callers are `service/app.py:11,13`. The root smoke caller is `scripts/service.py:20-28,76-84`. Criteria 1-5 cover the request behavior. |
+| readers | `README.md:5-8` lists every route and says any other path gives 404. It gets one row for `GET /healthz`. |
 
 ## Surface
 <!-- [P3] HTTP routes only. A program without routes: `None - no route; see Commands` -->
@@ -80,7 +86,7 @@ None - no command interface is added or changed.
 
 | One-way door | Literal shape | Alternative rejected |
 | --- | --- | --- |
-| HTTP contract | `GET /healthz` returns 200, `application/json`, `{"status": "ok"}` | A query-normalizing router would change exact-path behavior; a new framework would replace existing dispatch and add a dependency for one fixed response. |
+| HTTP contract | `GET /healthz` returns 200, `application/json`, `{"status": "ok"}` | A query-normalizing router would change exact-path behavior; a new framework would replace existing dispatch and add a dependency for one fixed response; `self.path == "/healthz"` would turn `GET //healthz` from 404 into 200. |
 
 ## Criteria
 <!-- [P1] numbered through all slices, never renumbered; a later round appends -->
@@ -103,10 +109,12 @@ None - no command interface is added or changed.
 | --- | --- |
 | Time and dates | No time-dependent decision; every reachable request follows criteria 1-5. |
 | Overlap and races | Independent requests return their specified responses; no shared feature state is added. |
+| More than one leading slash | `GET //healthz` and `GET ///healthz` stay 404 (criterion 4, AD-904). `GET //` keeps today's 200 with the greeting; no test fixes it (AD-905). |
 | Errors and refusals | Other GET paths return criterion 4; other methods keep existing behavior under criterion 5. |
 | Process ends or hangs | No new lifecycle or retry behavior; an unavailable service cannot return a health response. Existing process behavior remains unchanged. |
-| Limits and sizes | No feature-specific input or new limit; existing HTTP server limits remain unchanged. |
-| Missing or malformed input | No input required for the exact path; malformed HTTP remains handled by the existing server, unchanged. |
+| Limits and sizes | No feature-specific input or new limit; existing HTTP server limits apply before `do_GET` runs and remain unchanged; no test needed. |
+| Missing or malformed input | No input required for the exact path; malformed HTTP is refused by the existing server before `do_GET` runs, so the change cannot reach it; no test needed. |
+| Unusual spacing in the request line | The server accepts tabs and repeated spaces between the words. `/healthz`, `/` and `//healthz` then answer as with single spaces. |
 | Second run or repeat | Each repeated exact GET returns the same response; no persistence or restart action is added. |
 
 ## Forgotten requirements
