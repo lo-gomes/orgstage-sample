@@ -107,6 +107,32 @@ def test_existing_answers_however_the_request_line_is_spaced(port, gap, path, co
     assert json.loads(body) == expected
 
 
+@pytest.mark.parametrize(
+    "path, expected",
+    [
+        ("/healthz", {"status": "ok"}),
+        ("/", {"message": "hello from the sample service"}),
+        ("/nothing", {"error": "not found"}),
+        ("/healthz?x=1", {"error": "not found"}),
+        ("//healthz", {"error": "not found"}),
+    ],
+    ids=[
+        "criteria-1-2-health",
+        "criteria-3-5-root",
+        "criteria-4-5-unknown",
+        "criteria-4-5-query",
+        "criteria-4-5-two-slashes",
+    ],
+)
+def test_request_line_without_a_version(port, path, expected):
+    """Two words are an HTTP/0.9 request. Its whole answer is the body: no status line, no headers."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+        connection.sendall(f"GET {path}\r\n\r\n".encode())
+        reply = b"".join(iter(lambda: connection.recv(4096), b""))
+    assert reply.startswith(b"{"), reply
+    assert json.loads(reply) == expected
+
+
 @pytest.mark.parametrize("path", ["/", "/healthz", "/healthz?x=1", "/nothing"])
 @pytest.mark.parametrize(
     "method", ["HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"], ids=lambda method: f"criterion-5-{method}"
