@@ -194,7 +194,8 @@ def test_existing_answers_are_http_1_0_and_end_the_connection(port, method, path
             closed = True
         except TimeoutError:
             pass
-    assert (reply.split()[:2], closed) == ([b"HTTP/1.0", code], True)
+    assert reply.startswith(b"HTTP/1.0 " + code + b" ")
+    assert closed
 
 
 @pytest.mark.parametrize(
