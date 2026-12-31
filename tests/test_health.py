@@ -30,3 +30,4 @@ def test_healthz_answers_ok(address):
 
 def test_greeting_is_unchanged(address):
     assert ask(address + "/") == (200, "application/json", {"message": "hello from the sample service"})
+# settled for 68ee262a
