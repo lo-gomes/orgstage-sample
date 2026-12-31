@@ -98,8 +98,9 @@ None - no command interface is added or changed.
 1. WHEN a caller sends `GET /healthz` THEN the service SHALL return HTTP 200.
 2. WHEN a caller sends `GET /healthz` THEN the service SHALL return a JSON body equal to `{"status": "ok"}` with content type `application/json`.
 3. WHEN a caller sends `GET /` THEN the service SHALL return HTTP 200, content type `application/json`, and JSON body `{"message": "hello from the sample service"}`.
-4. WHEN a caller sends GET to any other path except `/` and `/healthz` THEN the service SHALL return HTTP 404, content type `application/json`, and JSON body `{"error": "not found"}`.
+4. WHEN a caller sends GET to any other path except `/`, `/healthz` and a path of two or more slashes only THEN the service SHALL return HTTP 404, content type `application/json`, and JSON body `{"error": "not found"}`.
    - `GET /nothing` → 404; `GET /healthz?x=1` → 404, matching the existing exact-path behavior.
+   - `GET //` and `GET ///` → 200, `application/json` and the greeting of criterion 3, as before the change (criterion 5); `GET //healthz` → 404.
 5. The service SHALL preserve the existing behavior of all other HTTP methods and paths.
 
 ## Edge cases
@@ -158,6 +159,10 @@ None - the request and existing service settle the specified behavior.
 <!-- [P1] `- Q1 <question>: "<reply, word for word>" - criteria 3, 4` (or Assumptions / Out of scope / AD-NNN); or `none - no question was asked` -->
 
 - AD-901 checker availability: "The kernel runs that checker itself when you submit, and tells you what it says. Go on without it." - process decision; no product criterion.
+- AD-904 `GET //healthz` stays 404, against the design's literal branch: "The deviation is accepted as it is described, and needs no further decision." - criterion 4.
+- AD-905 `GET //` answers 200 with the greeting and is not tested: "The deviation is accepted as it is described, and needs no further decision." - criteria 4, 5; AD-908 replaces the part that no test fixes this result.
+- AD-908 criterion 4 gets an exception for a path of two or more slashes only, and a test fixes `GET //` at 200: "Change the spec that way." - criteria 4, 5.
+- AD-909 who enters the approved wording, which criterion 4 still lacked: "The writer of the spec enters the approved wording of criterion 4 into plan.md first. Plan the fix after that." - criterion 4.
 
 ## Differences from the source
 <!-- [P1] or `None - the product matches the source` -->
@@ -167,7 +172,8 @@ None - no design source specifies a different product.
 ## Sources
 <!-- [P1] -->
 
-- `/workspace/ORDER.md:43-57` - binding request and checker decision.
-- `/workspace/repo/service/app.py:8-21` - existing exact-path routing and JSON responses; the standard-library handler already provides the HTTP server and JSON response mechanism.
-- `/workspace/repo/tests/test_app.py:29-42` - existing route checks.
+- `/workspace/ORDER.md:43-69,125-131` - binding request, the operator's answers AD-901 to AD-909, and the approved wording of criterion 4.
+- Raw requests on 2026-12-31, Python 3.12.3, to `service/app.py` as shipped and to a copy without the `/healthz` branch: both answered `GET //` and `GET ///` with 200 and the greeting, and `GET //healthz` with 404.
+- `/workspace/repo/service/app.py:8-23` - existing exact-path routing and JSON responses; the standard-library handler already provides the HTTP server and JSON response mechanism.
+- `/workspace/repo/tests/test_app.py:52-57` - existing route checks.
 - `/workspace/repo/scripts/service.py:20-28,76-84` - existing smoke checks only the root path, not `/healthz`.
