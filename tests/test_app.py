@@ -149,6 +149,15 @@ def test_other_methods_remain_unsupported(port, method, path):
         assert answer.read() != b""
 
 
+@pytest.mark.parametrize("path", ["/", "/nothing"], ids=["criterion-3-root", "criterion-4-not-found"])
+def test_existing_answers_keep_their_content_length(port, path):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    connection.request("GET", path)
+    answer = connection.getresponse()
+    length = answer.headers["Content-Length"]
+    assert length == str(len(answer.read()))
+
+
 def test_the_program_listens_on_port_8080_of_this_machine(monkeypatch):
     started = []
 
