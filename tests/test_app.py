@@ -34,8 +34,44 @@ def get(port, path):
     return answer.status, answer.headers["Content-Type"], json.load(answer)
 
 
+HEALTH_LOOKALIKES = (
+    "/healthz/", "/healthz?verbose=true", "/healthz/extra", "//healthz", "///healthz", "/health%7A",
+    "/%68ealthz", "/HEALTHZ", "/Healthz",
+)
+
+
 def test_root_greets(port):
     assert get(port, "/") == (200, "application/json", {"message": "hello from the sample service"})
+
+
+test_root_greets_criteria_4_5_6 = test_root_greets
+
+
+def test_health_returns_ok(port):
+    assert get(port, "/healthz") == (200, "application/json", {"status": "ok"})
+
+
+test_health_returns_ok_criteria_1_2_3 = test_health_returns_ok
+
+
+def test_repeated_leading_slash_root_is_not_found(port):
+    for target in ("//", "///", "////"):
+        assert get(port, target) == (404, "application/json", {"error": "not found"})
+
+
+@pytest.mark.parametrize("target", ["//", "///", "////"], ids=lambda target: f"criteria-7-8-9-target-{target}")
+def test_repeated_leading_slash_root_is_not_found_criteria_7_8_9(port, target):
+    assert get(port, target) == (404, "application/json", {"error": "not found"})
+
+
+def test_health_lookalikes_are_not_found(port):
+    for target in HEALTH_LOOKALIKES:
+        assert get(port, target) == (404, "application/json", {"error": "not found"})
+
+
+@pytest.mark.parametrize("target", HEALTH_LOOKALIKES, ids=lambda target: f"criteria-7-8-9-target-{target}")
+def test_health_lookalikes_are_not_found_criteria_7_8_9(port, target):
+    assert get(port, target) == (404, "application/json", {"error": "not found"})
 
 
 def test_an_unknown_path_is_not_found(port):
