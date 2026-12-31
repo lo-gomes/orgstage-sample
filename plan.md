@@ -21,9 +21,7 @@ After this change a caller can obtain the requested affirmative response without
 <!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
      What only the operator could answer: `doc`, evidence `operator, AD-004: "<their words>"`. -->
 
-| Behavior relied on | Verified by | Evidence |
-| --- | --- | --- |
-| None - no third-party system is involved. | None - not applicable | None - not applicable |
+None - no third-party system is involved.
 
 ## Existing tools
 <!-- [P3] added. Open source first, then paid. The spec writer names what it found under Sources. -->
