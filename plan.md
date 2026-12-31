@@ -1,0 +1,129 @@
+<!-- plan.md of one feature. Sections and order are those of tlc-spec-lean 3.4.0; "added" ones belong to this factory.
+     [P1] spec writer, frozen by the operator's approval · [P3] planner. Keep every heading, also when the answer is `None - <why>`.
+     Nobody writes the lines Approved, Settled, Break the plan, Review or Fix pass: the kernel keeps them in the ledger. -->
+# Health endpoint
+
+## Problem
+<!-- [P1] What is true today, who pays, what it costs. Then: what is different when this ships. No solution. -->
+
+Today a caller checking `/healthz` receives 404 instead of an affirmative response; service consumers cannot use that path to check that the service responds. The request gives no further evidence of cost.
+
+After this change a caller can obtain the requested affirmative response without changing existing endpoint behavior.
+
+## Must never
+<!-- [P1] harm and criterion · [P3] only the column Mechanism; until then it holds `P3` -->
+
+| Must never | Mechanism | Criterion |
+| --- | --- | --- |
+| Existing endpoints change their responses. | P3 | 3, 4, 5 |
+
+## External behavior
+<!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
+     What only the operator could answer: `doc`, evidence `operator, AD-004: "<their words>"`. -->
+
+| Behavior relied on | Verified by | Evidence |
+| --- | --- | --- |
+| None - no third-party system is involved. | None - not applicable | None - not applicable |
+
+## Existing tools
+<!-- [P3] added. Open source first, then paid. The spec writer names what it found under Sources. -->
+
+| Tool | Tried or read | Licence | Used, or why not |
+| --- | --- | --- | --- |
+
+## Shape
+<!-- [P3] numbered path with (exists)/(new) · `sequenceDiagram` or `flowchart` with the same names · `erDiagram` with a `New:` line,
+     or `Data: none - <why>` · states, or `States: none - <why>` · **Changes underneath** with the row `shared code` naming every caller -->
+
+## Surface
+<!-- [P3] HTTP routes only. A program without routes: `None - no route; see Commands` -->
+
+| Route | In | Out | Status | Who |
+| --- | --- | --- | --- | --- |
+
+## Commands
+<!-- [P3] added. Only what the criteria already promise, in one place. -->
+
+| Command | Arguments and input | Output | Exit codes |
+| --- | --- | --- | --- |
+
+## Landing
+<!-- [P3] one-way doors with the literal shape and the rejected way, or `None - <why nothing here is one-way>` -->
+
+| One-way door | Literal shape | Alternative rejected |
+| --- | --- | --- |
+
+## Criteria
+<!-- [P1] numbered through all slices, never renumbered; a later round appends -->
+
+### S1: A caller receives a health response (P1)
+
+**Acceptance Criteria**
+
+1. WHEN a caller sends `GET /healthz` THEN the service SHALL return HTTP 200.
+2. WHEN a caller sends `GET /healthz` THEN the service SHALL return a JSON body equal to `{"status": "ok"}` with content type `application/json`.
+3. WHEN a caller sends `GET /` THEN the service SHALL return HTTP 200, content type `application/json`, and JSON body `{"message": "hello from the sample service"}`.
+4. WHEN a caller sends GET to any other path except `/` and `/healthz` THEN the service SHALL return HTTP 404, content type `application/json`, and JSON body `{"error": "not found"}`.
+   - `GET /nothing` → 404; `GET /healthz?x=1` → 404, matching the existing exact-path behavior.
+5. The service SHALL preserve the existing behavior of all other HTTP methods and paths.
+
+## Edge cases
+<!-- [P3] added. Time and dates, races, errors, a process that ends or hangs, sizes, malformed input, a second run. No open row. -->
+
+| Case | Expected result, or criterion |
+| --- | --- |
+
+## Forgotten requirements
+<!-- [P1] added. All nine rows stay. -->
+
+| Kind | Criterion, or does not apply, because |
+| --- | --- |
+| input limits | Does not apply, because the requested GET takes no specified input. |
+| partial failure | Does not apply, because no multi-step operation is requested. |
+| repeats | Criteria 1 and 2 apply to each GET, including repeated requests. |
+| access | Criteria 1 and 2 apply to callers reaching the service; existing service has no authentication. |
+| order | Does not apply, because no sequence of requests is required. |
+| data lifetime | Does not apply, because no stored data is requested. |
+| observability | Criteria 1 and 2 specify the observable health response; no additional telemetry is requested. |
+| failing dependencies | Does not apply, because no dependency check is requested. |
+| state changes | Does not apply, because no state change is requested. |
+
+## Live test
+<!-- [P1] added. One command that uses the program as its user would, or `None - <why>` -->
+
+`curl -i http://127.0.0.1:8080/healthz` (after `make run-background`).
+
+## Out of scope
+<!-- [P1] -->
+
+| Excluded | Why |
+| --- | --- |
+| Dependency readiness checks or expanded health details | The request specifies only the fixed response. |
+
+## Assumptions
+<!-- [P1] `y` only with a quoted answer behind it. `n`: also named under Open questions; the operator sees it with the package. -->
+
+| Assumption | Chosen default | Rationale | Confirmed? |
+| --- | --- | --- | --- |
+
+None - the request and existing service settle the specified behavior.
+
+**Open questions:** none
+
+## Answers
+<!-- [P1] `- Q1 <question>: "<reply, word for word>" - criteria 3, 4` (or Assumptions / Out of scope / AD-NNN); or `none - no question was asked` -->
+
+- AD-901 checker availability: "The kernel runs that checker itself when you submit, and tells you what it says. Go on without it." - process decision; no product criterion.
+
+## Differences from the source
+<!-- [P1] or `None - the product matches the source` -->
+
+None - no design source specifies a different product.
+
+## Sources
+<!-- [P1] -->
+
+- `/workspace/ORDER.md:43-57` - binding request and checker decision.
+- `/workspace/repo/service/app.py:8-21` - existing exact-path routing and JSON responses; the standard-library handler already provides the HTTP server and JSON response mechanism.
+- `/workspace/repo/tests/test_app.py:29-42` - existing route checks.
+- `/workspace/repo/scripts/service.py:20-28,76-84` - existing smoke checks only the root path, not `/healthz`.
