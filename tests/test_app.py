@@ -43,6 +43,11 @@ def parts(sent):
     return status_line, http.client.parse_headers(io.BytesIO(headers + b"\r\n\r\n")), body
 
 
+def field(headers, name):
+    """The value of a header that an answer has at most once. A second one shows, even with the same value."""
+    return ", ".join(headers.get_all(name, [])) or None
+
+
 def received(connection):
     return parts(everything(connection))
 
@@ -85,10 +90,10 @@ def get(port, path, version="HTTP/1.1", line="GET {path} {version}"):
     # Chunks are for HTTP/1.1 on both sides, and exclude a length (RFC 9112, 6.1 and 6.2).
     # The existing answers have a length, and keep it.
     if path == "/healthz" and "Transfer-Encoding" in headers:
-        assert (version, status_line[:8], headers["Content-Length"]) == ("HTTP/1.1", b"HTTP/1.1", None)
+        assert (version, status_line[:8], field(headers, "Content-Length")) == ("HTTP/1.1", b"HTTP/1.1", None)
     elif path != "/healthz" or "Content-Length" in headers:
-        assert headers["Content-Length"] == str(len(content))
-    return int(status_line.split()[1]), headers["Content-Type"], json.loads(content)
+        assert field(headers, "Content-Length") == str(len(content))
+    return int(status_line.split()[1]), field(headers, "Content-Type"), json.loads(content)
 
 
 def test_root_greets(port):
@@ -132,7 +137,7 @@ def test_criteria_3_4_existing_answers_are_the_same_on_the_wire(port, path, stat
 )
 def test_criteria_3_4_existing_answers_to_older_callers(port, path, status, content):
     status_line, headers, body = parts(answer_to(port, f"GET {path} HTTP/1.0\r\n\r\n".encode()))
-    assert (status_line, headers["Content-Type"], body) == (status, "application/json", content)
+    assert (status_line, field(headers, "Content-Type"), body) == (status, "application/json", content)
     assert answer_to(port, f"GET {path}\r\n\r\n".encode()) == content
 
 
