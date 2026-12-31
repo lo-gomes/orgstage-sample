@@ -1,0 +1,57 @@
+estimate:
+  expected: {tokens: 279744, usd: 10, hours: 4, sessions: 12}
+  at_most: {tokens: 500000, usd: 30, hours: 10, sessions: 21}
+  depends_on: "Includes 3 sessions and 69936 tokens already used, this plan and review, four task sessions, and three feature sessions. Allows nine refused or repair rounds. Dollar estimates are rough, not rate-verified; actual cost depends on provider rates, token mix, and cache usage. Hours depend on review and check latency."
+decisions: []
+no_code: {}
+tasks:
+  - key: T1
+    kind: change
+    title: Add exact health endpoint without changing other responses
+    slice: S1
+    criteria: [1, 2, 3, 4, 5]
+    points: []
+    depends_on: []
+    files: [service/app.py]
+    test_files: [tests/test_app.py]
+    new_packages: []
+    stubs: []
+    interfaces:
+      takes: ["Existing service.app.Handler.do_GET(self), Handler.answer(self, status, body), and serve(host='127.0.0.1', port=8080)."]
+      gives: ["GET /healthz: HTTP 200, application/json, JSON object {'status': 'ok'}; no new Python interface."]
+    design_parts: [Must never, Shape, Surface, Landing, Edge cases, Live test]
+    behaviours:
+      - behaviour: "GET /healthz returns status 200, content type application/json and exactly the JSON object {'status': 'ok'}, including on repeat requests."
+        kind: new
+        replaces: []
+        fails_without: "The existing fallback returns 404 and the not-found object."
+        places: ["service/app.py Handler.do_GET", "running HTTP service"]
+        test: test_health_response_and_repeat
+      - behaviour: "GET / returns 200, application/json and {'message': 'hello from the sample service'}."
+        kind: guard
+        replaces: []
+        fails_without: "A wrong routing or response-helper change can alter the existing greeting; this guard already passes."
+        places: ["service/app.py Handler.do_GET", "running HTTP service"]
+        test: test_root_greets
+      - behaviour: "GET for every other path remains 404, application/json and {'error': 'not found'}; in particular /nothing, /healthz?x=1, /healthz/, and /healthz-extra are not health."
+        kind: guard
+        replaces: []
+        fails_without: "A prefix match, query normalization, or altered fallback would incorrectly return health or otherwise change the error; the guard passes before the change."
+        places: ["service/app.py Handler.do_GET", "running HTTP service"]
+        test: test_other_get_paths_remain_not_found
+      - behaviour: "All non-GET methods and paths retain the existing server behavior, including HEAD and POST on /, /healthz, /healthz?x=1 and /nothing: unsupported methods return their existing 501 HTML responses, with HEAD body empty."
+        kind: guard
+        replaces: []
+        fails_without: "Adding method handlers or changing generic dispatch would alter existing responses; the guard passes before the change."
+        places: ["service/app.py Handler", "running HTTP service"]
+        test: test_other_methods_remain_unsupported
+    review_focus:
+      - {risk: "Wrong status, JSON or content type, or non-repeatable result", test: test_health_response_and_repeat}
+      - {risk: "Prefix or query matching broadens the route", test: test_other_get_paths_remain_not_found}
+      - {risk: "Root changes when adding the branch", test: test_root_greets}
+      - {risk: "New handling of non-GET methods changes existing behavior", test: test_other_methods_remain_unsupported}
+    hard: false
+    hard_kinds: []
+    hard_reason: "One stateless branch in the existing handler; no new process, concurrency mechanism, parsing, security boundary, or shared state."
+    live_command: "make run-background && curl -i http://127.0.0.1:8080/healthz"
+    expected_lines: 60

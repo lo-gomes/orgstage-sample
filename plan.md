@@ -15,7 +15,7 @@ After this change a caller can obtain the requested affirmative response without
 
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
-| Existing endpoints change their responses. | P3 | 3, 4, 5 |
+| Existing endpoints change their responses. | Add an exact `self.path == "/healthz"` branch only in `do_GET`; leave root, fallback, response helper, and all other method dispatch unchanged. Regression tests cover root, other paths and methods. | 3, 4, 5 |
 
 ## External behavior
 <!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
@@ -28,16 +28,44 @@ None - no third-party system is involved.
 
 | Tool | Tried or read | Licence | Used, or why not |
 | --- | --- | --- | --- |
+| Python standard library `http.server` and `json` | Existing implementation `service/app.py:2-21`; [HTTP server documentation](https://docs.python.org/3/library/http.server.html) describes method dispatch and query-inclusive `path`. | [PSF License v2](https://docs.python.org/3/license.html) | Reuse existing server and JSON helper; no new framework or paid tool needed. Documentation warns `http.server` is not recommended for production; changing the existing server is outside this request. |
 
 ## Shape
 <!-- [P3] numbered path with (exists)/(new) · `sequenceDiagram` or `flowchart` with the same names · `erDiagram` with a `New:` line,
      or `Data: none - <why>` · states, or `States: none - <why>` · **Changes underneath** with the row `shared code` naming every caller -->
+
+Reuse the existing standard-library HTTP server and JSON response helper. The exact-match rule runs in `Handler.do_GET`, reached by the existing HTTP tests.
+
+1. `service/__main__.py` (exists) calls `service/app.py` (exists) `serve`, which starts the threaded server.
+2. The server dispatches GET to `service/app.py` (exists) `Handler.do_GET`; only exact `/healthz` selects the fixed health body.
+3. `service/app.py` (exists) `Handler.answer` sends the JSON response; existing root and fallback paths remain unchanged.
+
+```mermaid
+sequenceDiagram
+    participant Entry as service/__main__.py
+    participant App as service/app.py
+    participant Caller
+    Entry->>App: 1. serve
+    Caller->>App: 2. GET request
+    App-->>Caller: 3. JSON response
+```
+
+Data: none - the response is fixed and nothing stored is read or written.
+
+States: none - requests have no feature-owned or external state.
+
+**Changes underneath**
+
+| Front | What changes |
+| --- | --- |
+| shared code | `Handler.do_GET` adds one exact path. `grep -R -n -E '\b(answer\|do_GET\|Handler\|serve)\b' service tests scripts` (exit 0): the server in `service/app.py:28` dispatches to `Handler`; `tests/test_app.py:58` checks that handler, and the test fixture at `tests/test_app.py:25` and `service/__main__.py:4` call `serve`. `Handler.answer` remains unchanged; its existing callers are `service/app.py:11,13`. The root smoke caller is `scripts/service.py:20-28,76-84`. Criteria 1-5 cover the request behavior. |
 
 ## Surface
 <!-- [P3] HTTP routes only. A program without routes: `None - no route; see Commands` -->
 
 | Route | In | Out | Status | Who |
 | --- | --- | --- | --- | --- |
+| `GET /healthz` | No specified input; exact path without query | `{"status": "ok"}`, `application/json` | 200 | Anyone who can reach the service |
 
 ## Commands
 <!-- [P3] added. Only what the criteria already promise, in one place. -->
@@ -45,11 +73,14 @@ None - no third-party system is involved.
 | Command | Arguments and input | Output | Exit codes |
 | --- | --- | --- | --- |
 
+None - no command interface is added or changed.
+
 ## Landing
 <!-- [P3] one-way doors with the literal shape and the rejected way, or `None - <why nothing here is one-way>` -->
 
 | One-way door | Literal shape | Alternative rejected |
 | --- | --- | --- |
+| HTTP contract | `GET /healthz` returns 200, `application/json`, `{"status": "ok"}` | A query-normalizing router would change exact-path behavior; a new framework would replace existing dispatch and add a dependency for one fixed response. |
 
 ## Criteria
 <!-- [P1] numbered through all slices, never renumbered; a later round appends -->
@@ -70,6 +101,13 @@ None - no third-party system is involved.
 
 | Case | Expected result, or criterion |
 | --- | --- |
+| Time and dates | No time-dependent decision; every reachable request follows criteria 1-5. |
+| Overlap and races | Independent requests return their specified responses; no shared feature state is added. |
+| Errors and refusals | Other GET paths return criterion 4; other methods keep existing behavior under criterion 5. |
+| Process ends or hangs | No new lifecycle or retry behavior; an unavailable service cannot return a health response. Existing process behavior remains unchanged. |
+| Limits and sizes | No feature-specific input or new limit; existing HTTP server limits remain unchanged. |
+| Missing or malformed input | No input required for the exact path; malformed HTTP remains handled by the existing server, unchanged. |
+| Second run or repeat | Each repeated exact GET returns the same response; no persistence or restart action is added. |
 
 ## Forgotten requirements
 <!-- [P1] added. All nine rows stay. -->
