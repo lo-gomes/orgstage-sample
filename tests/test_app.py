@@ -7,6 +7,7 @@ import re
 import runpy
 import socket
 import threading
+from http import HTTPStatus
 from http.server import DEFAULT_ERROR_MESSAGE, ThreadingHTTPServer
 
 import pytest
@@ -29,29 +30,64 @@ def port():
     return int(re.fullmatch(r"listening on 127\.0\.0\.1:(\d+)\n", line)[1])
 
 
-def received(connection):
-    """All the service sends on a connection, up to its end: status line, headers, the rest."""
+def everything(connection):
+    """All the service sends on a connection, up to its end."""
     with connection.makefile("rb") as stream:
-        sent = stream.read()
+        return stream.read()
+
+
+def parts(sent):
+    """Status line, headers, and the rest as it was sent."""
     head, body = sent.split(b"\r\n\r\n", 1)
     status_line, _, headers = head.partition(b"\r\n")
     return status_line, http.client.parse_headers(io.BytesIO(headers + b"\r\n\r\n")), body
 
 
-def exchange(port, method, path):
+def received(connection):
+    return parts(everything(connection))
+
+
+def answer_to(port, request):
+    """All the service sends for these bytes."""
     with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
-        connection.sendall(f"{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
-        return received(connection)
+        connection.sendall(request)
+        return everything(connection)
 
 
-def get(port, path):
-    """The direct answer: status, type and content. The content is complete, and nothing follows it."""
-    status_line, headers, body = exchange(port, "GET", path)
-    # The end of the connection may end the content of /healthz: no criterion asks for a length there.
+def exchange(port, method, path):
+    request = f"{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+    return parts(answer_to(port, request.encode()))
+
+
+class Sent(io.BytesIO):
+    """An answer that http.client reads as from a socket. It stays open, so that what follows the answer shows."""
+
+    def makefile(self, mode):
+        return self
+
+    def close(self):
+        pass
+
+
+def get(port, path, version="HTTP/1.1"):
+    """The direct answer: status, type and content. It is valid HTTP, the content is complete, nothing follows it."""
+    headers_sent = "Host: localhost\r\nConnection: close\r\n" if version == "HTTP/1.1" else ""
+    sent = answer_to(port, f"GET {path} {version}\r\n{headers_sent}\r\n".encode())
+    status_line, headers, _ = parts(sent)
+    assert re.fullmatch(rb"HTTP/1\.[01] [1-9]\d\d [^\r\n]*", status_line), status_line
+    stream = Sent(sent)
+    response = http.client.HTTPResponse(stream, method="GET")
+    response.begin()
+    content = response.read()
+    assert stream.read() == b""
+    # No criterion says how the content of /healthz is framed: a length, chunks or the end of the connection may end it.
+    # Chunks are for HTTP/1.1 on both sides, and exclude a length (RFC 9112, 6.1 and 6.2).
     # The existing answers have a length, and keep it.
-    if path != "/healthz" or "Content-Length" in headers:
-        assert headers["Content-Length"] == str(len(body))
-    return int(status_line.split()[1]), headers["Content-Type"], json.loads(body)
+    if path == "/healthz" and "Transfer-Encoding" in headers:
+        assert (version, status_line[:8], headers["Content-Length"]) == ("HTTP/1.1", b"HTTP/1.1", None)
+    elif path != "/healthz" or "Content-Length" in headers:
+        assert headers["Content-Length"] == str(len(content))
+    return int(status_line.split()[1]), headers["Content-Type"], json.loads(content)
 
 
 def test_root_greets(port):
@@ -64,6 +100,16 @@ def test_health_response_and_repeat(port):
         assert get(port, "/healthz") == (200, "application/json", {"status": "ok"})
 
 
+# Criteria 1 and 2: a health branch that asks for HTTP/1.1, or for a header, leaves this caller with the 404.
+def test_criteria_1_2_health_answers_an_http_1_0_caller(port):
+    assert get(port, "/healthz", "HTTP/1.0") == (200, "application/json", {"status": "ok"})
+
+
+# Criterion 2: the same for a caller that names no version. HTTP/0.9 has no status and no headers, only the content.
+def test_criterion_2_health_content_for_a_caller_that_names_no_version(port):
+    assert json.loads(answer_to(port, b"GET /healthz\r\n\r\n")) == {"status": "ok"}
+
+
 # Must never, criteria 3 and 4: another status line, header or spelling of the JSON changes an existing answer.
 @pytest.mark.parametrize(
     "path, status, content",
@@ -74,6 +120,19 @@ def test_criteria_3_4_existing_answers_are_the_same_on_the_wire(port, path, stat
     status_line, headers, body = exchange(port, "GET", path)
     assert (status_line, body) == (status, content)
     assert sorted(headers.keys()) == ["Content-Length", "Content-Type", "Date", "Server"]
+
+
+# Must never, criteria 3 and 4: an answer that depends on the version of the request changes one of these.
+@pytest.mark.parametrize(
+    "path, status, content",
+    [("/", b"HTTP/1.0 200 OK", b'{"message": "hello from the sample service"}'),
+     ("/nothing", b"HTTP/1.0 404 Not Found", b'{"error": "not found"}'),
+     ("//healthz", b"HTTP/1.0 404 Not Found", b'{"error": "not found"}')],
+)
+def test_criteria_3_4_existing_answers_to_older_callers(port, path, status, content):
+    status_line, headers, body = parts(answer_to(port, f"GET {path} HTTP/1.0\r\n\r\n".encode()))
+    assert (status_line, headers["Content-Type"], body) == (status, "application/json", content)
+    assert answer_to(port, f"GET {path}\r\n\r\n".encode()) == content
 
 
 @pytest.fixture
@@ -103,10 +162,11 @@ def test_criteria_3_4_5_existing_answers_while_another_request_is_unfinished(por
 
 
 # Criterion 4: prefix matching, or normalizing a query (even an empty one) or an escape, makes these paths succeed.
+# So does self.path == "/healthz" alone for //healthz: the standard library has shortened the leading slashes by then.
 @pytest.mark.parametrize(
     "path",
     ["/nothing", "/healthz?x=1", "/healthz/", "/healthz-extra",
-     "/x/healthz", "/HEALTHZ", "/?x=1", "/healthz?", "/?", "/%68ealthz"],
+     "/x/healthz", "/HEALTHZ", "/?x=1", "/healthz?", "/?", "/%68ealthz", "//healthz"],
 )
 def test_other_get_paths_remain_not_found(port, path):
     assert get(port, path) == (404, "application/json", {"error": "not found"})
@@ -137,6 +197,36 @@ def test_criterion_5_head_wire_body_empty(port, path):
     status_line, _, body = exchange(port, "HEAD", path)
     assert status_line.startswith(b"HTTP/1.0 501 ")
     assert body == b""
+
+
+# Edges "malformed input" and "limits", criterion 5: a parser that lets such a request through to a route, or answers
+# twice, changes what is sent. Before the server knows a valid version it answers as for HTTP/0.9: only the page.
+@pytest.mark.parametrize(
+    "request_sent, only_page, code, message, explain",
+    [(b"GET /healthz extra HTTP/1.1\r\n\r\n", False, 400, "Bad request syntax ('GET /healthz extra HTTP/1.1')", None),
+     (b"GET /healthz HTTP/x\r\n\r\n", True, 400, "Bad request version ('HTTP/x')", None),
+     (b"GET /healthz HTTP/2.0\r\n\r\n", True, 505, "Invalid HTTP version (2.0)", None),
+     (b"HEAD /healthz\r\n\r\n", True, 400, "Bad HTTP/0.9 request type ('HEAD')", None),
+     (b"GET\r\n\r\n", True, 400, "Bad request syntax ('GET')", None),
+     (b"GET /healthz HTTP/1.1\r\n" + b"X-Made-Up: 1\r\n" * 101, False, 431, "Too many headers",
+      "got more than 100 headers"),
+     (b"GET /healthz?".ljust(65537, b"x"), False, 414, HTTPStatus.REQUEST_URI_TOO_LONG.phrase, None)],
+    ids=["four words", "no version number", "version 2.0", "no version and not GET", "one word", "101 headers",
+         "65537 bytes"],
+)
+def test_criterion_5_malformed_requests_remain_refused(port, request_sent, only_page, code, message, explain):
+    sent = answer_to(port, request_sent)
+    page = DEFAULT_ERROR_MESSAGE % {
+        "code": code, "message": message, "explain": explain or HTTPStatus(code).description
+    }
+    if only_page:
+        assert sent == page.encode()
+    else:
+        status_line, headers, body = parts(sent)
+        assert (status_line, body) == (f"HTTP/1.0 {code} {message}".encode(), page.encode())
+        assert headers["Content-Type"] == "text/html;charset=utf-8"
+        assert headers["Content-Length"] == str(len(page))
+        assert sorted(headers.keys()) == ["Connection", "Content-Length", "Content-Type", "Date", "Server"]
 
 
 def test_an_unknown_path_is_not_found(port):
