@@ -9,6 +9,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/":
             self.answer(200, GREETING)
+        elif self.path == "/healthz":
+            self.answer(200, {"status": "ok"})
         else:
             self.answer(404, {"error": "not found"})
 
@@ -28,3 +30,5 @@ def serve(host="127.0.0.1", port=8080):
     with ThreadingHTTPServer((host, port), Handler) as server:
         print(f"listening on {host}:{server.server_port}", flush=True)
         server.serve_forever()
+
+# "/healthz/" stays unknown
