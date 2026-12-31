@@ -1,0 +1,62 @@
+# tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
+estimate:
+  expected: {tokens: 12000, usd: 0, hours: 0.75, sessions: 2}
+  at_most: {tokens: 24000, usd: 0, hours: 1.5, sessions: 3}
+  depends_on: "One session for the test author and one for the builder, with at most one repair session; this assumes the existing fixture and response helper remain usable and no dependency or harness work appears. USD covers paid tools and services, of which none are needed; model pricing was not provided."
+decisions: []
+no_code: {}
+tasks:
+  - key: T1
+    kind: change
+    title: "Add the exact health GET route"
+    slice: S1
+    criteria: [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    points: []
+    depends_on: []
+    files: [service/app.py]
+    test_files: [tests/test_app.py]
+    new_packages: []
+    stubs: []
+    interfaces: {takes: [], gives: []}
+    design_parts:
+      - "Must never: both mechanism rows"
+      - "Shape: numbered request path and Changes underneath"
+      - "Surface: GET /healthz row"
+      - "Edge cases: all rows"
+      - "Landing: chosen exact branch and rejected alternatives"
+    behaviours:
+      - behaviour: "A real GET through service.app.serve whose request target is exactly /healthz returns the tuple (200, application/json, {status: ok}), with no additional JSON fields. Add only a sibling exact-target branch in the existing Handler.do_GET(self), and pass status 200 and the static body through the existing Handler.answer(self, status, body); do not add another response writer or change either method signature."
+        kind: new
+        replaces: []
+        fails_without: "The current Handler.do_GET sends /healthz through its final else, producing (404, application/json, {error: not found}) instead of criteria 1-3."
+        places: [service/app.py, tests/test_app.py]
+        test: "Add test_health_returns_ok to the existing tests/test_app.py. Reuse the existing session-scoped port fixture and get(port, path) helper, which make a real HTTP request and return (status, Content-Type, decoded JSON). Assert get(port, '/healthz') == (200, 'application/json', {'status': 'ok'}). This new test must fail on the unchanged service with the current 404 tuple and pass after the change; exact dictionary equality rejects additional fields."
+      - behaviour: "GET / continues to return exactly (200, application/json, {message: hello from the sample service}), preserving criteria 4-6. Keep the existing exact / branch, GREETING value, and shared answer response path unchanged."
+        kind: guard
+        replaces: []
+        fails_without: "A wrong build that routes / to health, alters GREETING, or changes the shared status, Content-Type, or JSON serialization would change the established root tuple."
+        places: [service/app.py, tests/test_app.py]
+        test: "Keep the existing test_root_greets unchanged and run it: it asserts get(port, '/') == (200, 'application/json', {'message': 'hello from the sample service'}). It passes before the change and fails against a wrong build that alters any part of the root response."
+      - behaviour: "Every other GET request target retains exactly (404, application/json, {error: not found}), including /healthz/, /healthz?verbose=true, and /healthz/extra, preserving criteria 7-9. Select health only by equality with the complete raw self.path and leave the final else response unchanged; do not strip queries, normalize slashes, or use prefix matching."
+        kind: guard
+        replaces: []
+        fails_without: "Prefix matching, slash normalization, or query stripping would divert one or more health lookalikes from the unchanged fallback and incorrectly return the 200 health response."
+        places: [service/app.py, tests/test_app.py]
+        test: "Keep test_an_unknown_path_is_not_found unchanged for /nothing. Add a parametrized test named test_health_lookalikes_are_not_found over ['/healthz/', '/healthz?verbose=true', '/healthz/extra']; for each path assert get(port, path) == (404, 'application/json', {'error': 'not found'}). All assertions pass before the change, and the corresponding lookalike assertion fails against prefix, query-stripping, or slash-normalizing wrong builds."
+    review_focus:
+      - risk: "A startswith or prefix route incorrectly accepts /healthz/ or /healthz/extra."
+        test: "test_health_lookalikes_are_not_found checks both paths for the exact 404 tuple."
+      - risk: "Parsing or normalizing self.path incorrectly accepts /healthz?verbose=true."
+        test: "test_health_lookalikes_are_not_found includes the query-bearing target."
+      - risk: "The new route changes the established root or unknown-path response."
+        test: "test_root_greets and test_an_unknown_path_is_not_found remain unchanged and assert both exact tuples."
+      - risk: "A hand-written health response has the wrong status or Content-Type, malformed JSON, or extra fields."
+        test: "test_health_returns_ok uses the real server and exact three-part tuple and dictionary equality."
+      - risk: "The implementation bypasses the existing shared response path and regresses headers for every route."
+        test: "The new health test plus unchanged root and fallback tests all assert Content-Type through real Handler.answer responses."
+    hard: false
+    hard_kinds: []
+    hard_reason: "Not hard: this is one static exact-string branch in an existing handler, with no new process, concurrency, sandboxing, security, credential, untrusted-input parsing, shared-state, or date logic. Tests reuse the existing server fixture."
+    live_command: >-
+      make run-background && python3 -c 'import http.client, json; c = http.client.HTTPConnection("127.0.0.1", 8080, timeout=5); c.request("GET", "/healthz"); r = c.getresponse(); assert (r.status, r.getheader("Content-Type"), json.load(r)) == (200, "application/json", {"status": "ok"})'; result=$?; make stop; exit $result
+    expected_lines: 45
