@@ -16,7 +16,7 @@ def port():
     """The program itself, on a free port, for the whole run. Its thread ends with the test run."""
     ports = queue.Queue()
 
-    class Server(ThreadingHTTPServer):
+    class Server(app.ThreadingHTTPServer):
         def __init__(self, *args):
             super().__init__(*args)
             ports.put(self.server_port)
