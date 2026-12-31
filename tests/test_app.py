@@ -38,6 +38,37 @@ def test_root_greets(port):
     assert get(port, "/") == (200, "application/json", {"message": "hello from the sample service"})
 
 
+# Criteria 1 and 2: the existing fallback in place of the health branch fails.
+def test_health_response_and_repeat(port):
+    for _ in range(2):
+        assert get(port, "/healthz") == (200, "application/json", {"status": "ok"})
+
+
+# Criterion 4: prefix matching or query normalization makes these paths succeed.
+@pytest.mark.parametrize("path", ["/nothing", "/healthz?x=1", "/healthz/", "/healthz-extra"])
+def test_other_get_paths_remain_not_found(port, path):
+    assert get(port, path) == (404, "application/json", {"error": "not found"})
+
+
+# Criterion 5: implementing a method handler changes the existing 501 response.
+@pytest.mark.parametrize("method", ["HEAD", "POST"])
+@pytest.mark.parametrize("path", ["/", "/healthz", "/healthz?x=1", "/nothing"])
+def test_other_methods_remain_unsupported(port, method, path):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request(method, path)
+        response = connection.getresponse()
+        body = response.read()
+        assert response.status == 501
+        assert response.headers["Content-Type"] == "text/html;charset=utf-8"
+        if method == "HEAD":
+            assert body == b""
+        else:
+            assert b"Unsupported method ('POST')" in body
+    finally:
+        connection.close()
+
+
 def test_an_unknown_path_is_not_found(port):
     assert get(port, "/nothing") == (404, "application/json", {"error": "not found"})
 
