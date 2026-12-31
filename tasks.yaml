@@ -1,16 +1,16 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 # estimate: the whole ticket, every session of every role from the first to the last, not only this plan's tasks
 estimate:
-  expected: {tokens: 740000, usd: 8, hours: 1, sessions: 13}
+  expected: {tokens: 1080000, usd: 11, hours: 1.5, sessions: 20}
   at_most: {tokens: 1700000, usd: 17, hours: 3.5, sessions: 30}
   depends_on: >-
-    How many rounds are refused. Tokens: 113,113 in the first 2 sessions, so about 56,600 for each session; 11 sessions
-    are the least, expected are two refused rounds, the most leaves room for 19 more sessions. Hours: working time of
-    the agents only. All roles are taken to write about as fast as the planner, 7.25 seconds for each 1,000 tokens. The
+    How many rounds are refused. Tokens: 485,255 in the first 9 sessions, so about 54,000 for each session; 18 sessions
+    are the least, expected is one more refused round of two sessions, the most leaves room for 12 sessions above the
+    least and is the same figure as in the first version of this plan. Hours: working time of the agents only, for the
+    whole ticket. All roles are taken to write about as fast as the planner, 7.25 seconds for each 1,000 tokens. The
     most counts every token as written; the expected figure counts about two thirds, as the rest is read. The checks
-    take seconds here. Waiting for the operator is not counted. Dollars: not measured, because the
-    price list could not be reached; the figure assumes 10 dollars for each million tokens and leaves out what comes
-    from a cache.
+    take seconds here. Waiting for the operator is not counted. Dollars: not measured, because the price list could not
+    be reached; the figure assumes 10 dollars for each million tokens and leaves out what comes from a cache.
 decisions: []
 no_code: {}
 tasks:
@@ -79,7 +79,7 @@ tasks:
         test: test_an_unknown_path_is_not_found
       - behaviour: >-
           Only the exact paths are found. GET of each of /healthz/, /healthz?x=1, /healthz?, /?x=1, /healthz/x,
-          /healthzz and /HEALTHZ answers status 404, Content-Type application/json, body {"error": "not found"}.
+          /healthzz, /HEALTHZ, /%68ealthz and the full address http://127.0.0.1/healthz in the request line answers status 404, Content-Type application/json, body {"error": "not found"}.
           One test function goes through all of them and names the path that fails.
         kind: guard
         replaces: []
@@ -88,6 +88,24 @@ tasks:
           answers 200 for at least one of them.
         places: ["service/app.py Handler.do_GET"]
         test: test_only_the_exact_paths_are_found
+      - behaviour: >-
+          GET /healthz answers status 200, Content-Type application/json, body {"status": "ok"} while another client
+          holds an open connection and has sent nothing. Each connection has its own thread, as today. The test must run
+          the server class that service/app.py names, not one the test file imports for itself; the shared fixture may
+          be adapted for that.
+        kind: new
+        replaces: []
+        fails_without: >-
+          The service answers 404 {"error": "not found"}. A build that serves with HTTPServer instead of
+          ThreadingHTTPServer gives no answer before the time limit of the test's client.
+        places: ["service/app.py Handler.do_GET", "service/app.py serve"]
+        test: test_1_healthz_answers_while_another_client_hangs
+      - behaviour: "HEAD /healthz and POST /healthz answer status 501, as today."
+        kind: guard
+        replaces: []
+        fails_without: "A build that adds do_HEAD or do_POST to Handler, for example as another name for do_GET, answers 200."
+        places: ["service/app.py Handler"]
+        test: test_1_healthz_is_for_get_only
     review_focus:
       - { risk: "The path is compared with startswith, so /healthz/x and /healthzz are found.", test: test_only_the_exact_paths_are_found }
       - { risk: "The query is cut off before the comparison, so /healthz?x=1 and /?x=1 answer 200.", test: test_only_the_exact_paths_are_found }
@@ -99,4 +117,4 @@ tasks:
     hard_reason: "Not hard: one exact comparison and a fixed answer, with no state, no new input that is parsed and no new process."
     live_command: >-
       make run-background && curl -fsS -w '\n%{http_code} %{content_type}\n' http://127.0.0.1:8080/healthz
-    expected_lines: 25
+    expected_lines: 60       # 2 in service/app.py, 1 in README.md, the rest in tests/test_app.py
