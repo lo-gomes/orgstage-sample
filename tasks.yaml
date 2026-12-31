@@ -19,11 +19,11 @@ tasks:
     stubs: []
     interfaces: {takes: [], gives: []}
     design_parts:
-      - "Must never: both mechanism rows"
-      - "Shape: numbered request path and Changes underneath"
-      - "Surface: GET /healthz row"
-      - "Edge cases: all rows"
-      - "Landing: chosen exact branch and rejected alternatives"
+      - "Must never"
+      - "Shape"
+      - "Surface"
+      - "Edge cases"
+      - "Landing"
     behaviours:
       - behaviour: "A real GET through service.app.serve whose request target is exactly /healthz returns the tuple (200, application/json, {status: ok}), with no additional JSON fields. Add only a sibling exact-target branch in the existing Handler.do_GET(self), and pass status 200 and the static body through the existing Handler.answer(self, status, body); do not add another response writer or change either method signature."
         kind: new
