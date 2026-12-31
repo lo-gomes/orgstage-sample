@@ -1,4 +1,5 @@
 import http.client
+import io
 import json
 import queue
 import runpy
@@ -27,12 +28,23 @@ def port():
         return ports.get(timeout=5)
 
 
+def exchange(port, method, path):
+    """All the service sends for one request, up to the end of the connection: status line, headers, the rest."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+        connection.sendall(f"{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".encode())
+        with connection.makefile("rb") as stream:
+            sent = stream.read()
+    head, body = sent.split(b"\r\n\r\n", 1)
+    status_line, _, headers = head.partition(b"\r\n")
+    return status_line, http.client.parse_headers(io.BytesIO(headers + b"\r\n\r\n")), body
+
+
 def get(port, path):
-    """The direct answer: status, type and content. http.client follows no redirect and uses no proxy."""
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    connection.request("GET", path)
-    answer = connection.getresponse()
-    return answer.status, answer.headers["Content-Type"], json.load(answer)
+    """The direct answer: status, type and content. Nothing, such as a second answer, may follow the content."""
+    status_line, headers, body = exchange(port, "GET", path)
+    length = int(headers["Content-Length"])
+    assert body[length:] == b""
+    return int(status_line.split()[1]), headers["Content-Type"], json.loads(body)
 
 
 def test_root_greets(port):
@@ -45,11 +57,11 @@ def test_health_response_and_repeat(port):
         assert get(port, "/healthz") == (200, "application/json", {"status": "ok"})
 
 
-# Criterion 4: prefix matching or query normalization makes these paths succeed.
+# Criterion 4: prefix matching, or normalizing a query (even an empty one) or an escape, makes these paths succeed.
 @pytest.mark.parametrize(
     "path",
     ["/nothing", "/healthz?x=1", "/healthz/", "/healthz-extra",
-     "/x/healthz", "/HEALTHZ", "/?x=1"],
+     "/x/healthz", "/HEALTHZ", "/?x=1", "/healthz?", "/?", "/%68ealthz"],
 )
 def test_other_get_paths_remain_not_found(port, path):
     assert get(port, path) == (404, "application/json", {"error": "not found"})
@@ -59,34 +71,21 @@ def test_other_get_paths_remain_not_found(port, path):
 @pytest.mark.parametrize("method", ["HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
 @pytest.mark.parametrize("path", ["/", "/healthz", "/healthz?x=1", "/nothing"])
 def test_other_methods_remain_unsupported(port, method, path):
-    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    try:
-        connection.request(method, path)
-        response = connection.getresponse()
-        body = response.read()
-        assert response.status == 501
-        assert response.headers["Content-Type"] == "text/html;charset=utf-8"
-        if method == "HEAD":
-            assert body == b""
-        else:
-            assert f"Unsupported method ('{method}')".encode() in body
-    finally:
-        connection.close()
+    status_line, headers, body = exchange(port, method, path)
+    assert int(status_line.split()[1]) == 501
+    assert headers["Content-Type"] == "text/html;charset=utf-8"
+    if method == "HEAD":
+        assert body == b""
+    else:
+        assert f"Unsupported method ('{method}')".encode() in body
+        assert body[int(headers["Content-Length"]):] == b""
 
 
 # Criterion 5: a HEAD handler that writes a body must not go unnoticed.
 @pytest.mark.parametrize("path", ["/", "/healthz", "/healthz?x=1", "/nothing"])
 def test_criterion_5_head_wire_body_empty(port, path):
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
-        connection.sendall(f"HEAD {path} HTTP/1.0\r\nHost: localhost\r\n\r\n".encode())
-        chunks = []
-        while True:
-            chunk = connection.recv(4096)
-            if not chunk:
-                break
-            chunks.append(chunk)
-    headers, body = b"".join(chunks).split(b"\r\n\r\n", 1)
-    assert headers.startswith(b"HTTP/1.0 501 ")
+    status_line, _, body = exchange(port, "HEAD", path)
+    assert status_line.startswith(b"HTTP/1.0 501 ")
     assert body == b""
 
 
