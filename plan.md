@@ -51,7 +51,7 @@ This reuses `Handler.answer`, which already writes status, `Content-Type`, `Cont
 The rule that picks the answer runs in `Handler.do_GET`, which `tests/test_app.py` reaches through real HTTP calls.
 
 1. `GET <path>` -> `http.server` (exists) - reads the request, reduces slashes repeated at the start to one, hands on the path with its query
-2. `Handler.do_GET` (exists) - compares the whole path: `/` → 200 and the greeting; `/healthz` → 200 and `{"status": "ok"}` (door 1); anything else → 404 and `{"error": "not found"}`
+2. `Handler.do_GET` (exists) - compares the whole path: `/` → 200 greeting; `/healthz` → 200 status ok (door 1); anything else → 404 not found
 3. `Handler.answer` (exists) - out: status, headers and the JSON body; nothing is stored
 
 ```mermaid

@@ -96,7 +96,7 @@ tasks:
       - { risk: "The raw request line is compared instead of self.path, so //healthz answers 404.", test: test_repeated_slashes_before_healthz_count_as_one }
     hard: false
     hard_kinds: []
-    hard_reason: ""
+    hard_reason: "Not hard: one exact comparison and a fixed answer, with no state, no new input that is parsed and no new process."
     live_command: >-
       make run-background && curl -fsS -w '\n%{http_code} %{content_type}\n' http://127.0.0.1:8080/healthz
     expected_lines: 25
