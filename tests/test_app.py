@@ -69,10 +69,11 @@ class Sent(io.BytesIO):
         pass
 
 
-def get(port, path, version="HTTP/1.1"):
+def get(port, path, version="HTTP/1.1", line="GET {path} {version}"):
     """The direct answer: status, type and content. It is valid HTTP, the content is complete, nothing follows it."""
     headers_sent = "Host: localhost\r\nConnection: close\r\n" if version == "HTTP/1.1" else ""
-    sent = answer_to(port, f"GET {path} {version}\r\n{headers_sent}\r\n".encode())
+    request_line = line.format(path=path, version=version)
+    sent = answer_to(port, f"{request_line}\r\n{headers_sent}\r\n".encode("latin-1"))
     status_line, headers, _ = parts(sent)
     assert re.fullmatch(rb"HTTP/1\.[01] [1-9]\d\d [^\r\n]*", status_line), status_line
     stream = Sent(sent)
@@ -135,6 +136,43 @@ def test_criteria_3_4_existing_answers_to_older_callers(port, path, status, cont
     assert answer_to(port, f"GET {path}\r\n\r\n".encode()) == content
 
 
+# The server takes any run of whitespace between the words of a request line, and any around them. RFC 9112, section 3,
+# names these characters for a lenient reader.
+SPACED = {
+    "two spaces": "GET  {path}  {version}",
+    "tab": "GET\t{path}\t{version}",
+    "vertical tab": "GET\v{path}\v{version}",
+    "form feed": "GET\f{path}\f{version}",
+    "bare CR": "GET\r{path}\r{version}",
+    "space before": " GET {path} {version}",
+    "space after": "GET {path} {version} ",
+}
+# The server's own reader also takes this one, so the existing answers to it stay.
+SPACED_FOR_EXISTING = {**SPACED, "no-break space": "GET\xa0{path}\xa0{version}"}
+
+
+# Criteria 1 and 2: a health branch that cuts the raw request line at single spaces does not find the path here.
+@pytest.mark.parametrize("line", SPACED.values(), ids=SPACED.keys())
+def test_criteria_1_2_health_answers_however_the_request_line_is_spaced(port, line):
+    assert get(port, "/healthz", line=line) == (200, "application/json", {"status": "ok"})
+    no_version = line.format(path="/healthz", version="")
+    assert json.loads(answer_to(port, f"{no_version}\r\n\r\n".encode())) == {"status": "ok"}
+
+
+# Must never, criteria 3 to 5: the same branch fails before it answers at all, or takes //healthz for /healthz.
+@pytest.mark.parametrize("line", SPACED_FOR_EXISTING.values(), ids=SPACED_FOR_EXISTING.keys())
+@pytest.mark.parametrize(
+    "path, status, content",
+    [("/", 200, b'{"message": "hello from the sample service"}'),
+     ("/nothing", 404, b'{"error": "not found"}'),
+     ("//healthz", 404, b'{"error": "not found"}')],
+)
+def test_criteria_3_4_5_existing_answers_however_the_request_line_is_spaced(port, line, path, status, content):
+    assert get(port, path, line=line) == (status, "application/json", json.loads(content))
+    no_version = line.format(path=path, version="")
+    assert answer_to(port, f"{no_version}\r\n\r\n".encode("latin-1")) == content
+
+
 @pytest.fixture
 def unfinished(port):
     """A connection whose GET /nothing lacks only its last, empty line, so the service still waits for it."""
@@ -166,7 +204,7 @@ def test_criteria_3_4_5_existing_answers_while_another_request_is_unfinished(por
 @pytest.mark.parametrize(
     "path",
     ["/nothing", "/healthz?x=1", "/healthz/", "/healthz-extra",
-     "/x/healthz", "/HEALTHZ", "/?x=1", "/healthz?", "/?", "/%68ealthz", "//healthz"],
+     "/x/healthz", "/HEALTHZ", "/?x=1", "/healthz?", "/?", "/%68ealthz", "//healthz", "///healthz"],
 )
 def test_other_get_paths_remain_not_found(port, path):
     assert get(port, path) == (404, "application/json", {"error": "not found"})
