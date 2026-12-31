@@ -2,6 +2,7 @@ import http.client
 import json
 import queue
 import runpy
+import socket
 import threading
 from http.server import ThreadingHTTPServer
 
@@ -34,12 +35,92 @@ def get(port, path):
     return answer.status, answer.headers["Content-Type"], json.load(answer)
 
 
+def send(port, request_line):
+    """The request line exactly as given. Returns the status, the type and every byte after the headers."""
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+        connection.sendall(f"{request_line}\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".encode())
+        reply = b"".join(iter(lambda: connection.recv(4096), b""))
+    head, _, body = reply.partition(b"\r\n\r\n")
+    lines = head.decode("latin-1").split("\r\n")
+    headers = dict(line.split(": ", 1) for line in lines[1:])
+    return lines[0].split()[1:2], headers.get("Content-Type"), body
+
+
+SPACINGS = pytest.mark.parametrize("gap", ["\t", "  "], ids=["tabs", "two-spaces"])
+
+
 def test_root_greets(port):
     assert get(port, "/") == (200, "application/json", {"message": "hello from the sample service"})
 
 
 def test_an_unknown_path_is_not_found(port):
     assert get(port, "/nothing") == (404, "application/json", {"error": "not found"})
+
+
+@pytest.mark.parametrize("path", ["/healthz"], ids=["criteria-1-2"])
+def test_health_response_and_repeat(port, path):
+    expected = (200, "application/json", {"status": "ok"})
+    assert get(port, path) == expected
+    assert get(port, path) == expected
+
+
+@SPACINGS
+@pytest.mark.parametrize("version", ["HTTP/1.0", "HTTP/1.1"], ids=["criteria-1-2-http10", "criteria-1-2-http11"])
+def test_health_however_the_request_line_is_spaced(port, gap, version):
+    status, content_type, body = send(port, gap.join(["GET", "/healthz", version]))
+    assert (status, content_type) == (["200"], "application/json")
+    assert json.loads(body) == {"status": "ok"}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/nothing",
+        "/healthz?x=1",
+        "/healthz?",
+        "/healthz/",
+        "/healthz-extra",
+        "/?x=1",
+        "//healthz",
+        "///healthz",
+        "/HEALTHZ",
+        "/%68ealthz",
+    ],
+    ids=lambda path: f"criterion-4-{path}",
+)
+def test_other_get_paths_remain_not_found(port, path):
+    assert get(port, path) == (404, "application/json", {"error": "not found"})
+
+
+@SPACINGS
+@pytest.mark.parametrize(
+    "path, code, expected",
+    [
+        ("/", "200", {"message": "hello from the sample service"}),
+        ("//healthz", "404", {"error": "not found"}),
+    ],
+    ids=["criterion-3-root", "criterion-4-two-slashes"],
+)
+def test_existing_answers_however_the_request_line_is_spaced(port, gap, path, code, expected):
+    status, content_type, body = send(port, gap.join(["GET", path, "HTTP/1.1"]))
+    assert (status, content_type) == ([code], "application/json")
+    assert json.loads(body) == expected
+
+
+@pytest.mark.parametrize("path", ["/", "/healthz", "/healthz?x=1", "/nothing"])
+@pytest.mark.parametrize(
+    "method", ["HEAD", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"], ids=lambda method: f"criterion-5-{method}"
+)
+def test_other_methods_remain_unsupported(port, method, path):
+    if method == "HEAD":  # http.client never reads a body after HEAD, so only the socket shows one
+        status, content_type, body = send(port, f"HEAD {path} HTTP/1.1")
+        assert (status, content_type, body) == (["501"], "text/html;charset=utf-8", b"")
+    else:
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        connection.request(method, path)
+        answer = connection.getresponse()
+        assert (answer.status, answer.headers["Content-Type"]) == (501, "text/html;charset=utf-8")
+        assert answer.read() != b""
 
 
 def test_the_program_listens_on_port_8080_of_this_machine(monkeypatch):
