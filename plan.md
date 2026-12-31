@@ -16,7 +16,7 @@ When this ships, a caller can request `/healthz` and receive an HTTP 200 JSON he
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
 | The existing `GET /` response changes in HTTP status, Content-Type, or JSON body. | Keep the exact `/` branch and `GREETING` unchanged, add only a sibling `/healthz` branch, and reuse the unchanged `Handler.answer`; response tests for criteria 4–6 guard the existing tuple. | 4, 5, 6 |
-| The existing 404 JSON response for other paths changes in HTTP status, Content-Type, or JSON body. | Leave the final `else` and its response unchanged, and select health only by equality with the raw `self.path`, never by prefix or normalized path; response tests for criteria 7–9 include the slash, query, and descendant lookalikes. | 7, 8, 9 |
+| The existing 404 JSON response for other paths changes in HTTP status, Content-Type, or JSON body. | Leave the final `else` and its response unchanged, and select health only by equality of the original request target `self.requestline.split()[1]` with `/healthz`; never select it from `self.path`, which the standard-library parser rewrites for leading `//`, and never decode, strip, or normalize the target. Response tests for criteria 7–9 include slash, query, descendant, repeated-leading-slash, and percent-encoded lookalikes. | 7, 8, 9 |
 
 ## External behavior
 <!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
@@ -29,7 +29,7 @@ None - no third-party system is called; the response uses only local, in-process
 
 | Tool | Tried or read | Licence | Used, or why not |
 | --- | --- | --- | --- |
-| Python standard library: `http.server`, `json`, and `http.client` | Read `service/app.py:1-30` and `tests/test_app.py:1-58`; ran the baseline HTTP requests and `make test && make lint` on 2026-12-31 (exit 0, 3 passed). Read the licence at https://docs.python.org/3/license.html (HTTP 200). | Python Software Foundation License Version 2 | Used: the existing handler already receives the complete request target, dispatches GET, and serializes JSON; `http.client` already tests real responses. No HTTP framework or custom parser is needed. |
+| Python standard library: `http.server`, `json`, and `http.client` | Read `service/app.py:1-30` and `tests/test_app.py:1-58`; ran the baseline HTTP requests and `make test && make lint` on 2026-12-31 (exit 0, 3 passed). Read Python 3.12.3 `BaseHTTPRequestHandler.parse_request` with `inspect.getsource`, confirming its leading-`//` rewrite and preserved `requestline`; a real-server spike of exact `requestline.split()[1]` dispatch passed for health, root, fallback, repeated-slash, and percent-encoded targets. Read the licence at https://docs.python.org/3/license.html (HTTP 200). | Python Software Foundation License Version 2 | Used: the existing handler already retains the original request target, dispatches GET, and serializes JSON; `http.client` already tests real responses. No HTTP framework or custom parser is needed. |
 | pytest | Ran `make test` on 2026-12-31 (exit 0, 3 passed); `requirements-dev.txt:1` pins pytest 9.0.2. Installed distribution metadata reports `License-Expression: MIT`; https://docs.pytest.org/en/stable/license.html was refused by outbound policy, so no documentation claim is based on it. | MIT | Used as the existing test runner; the established fixture and response helper cover the new route without another test package. |
 
 No paid tool is needed because the existing open-source runtime and test runner cover the whole change.
@@ -38,10 +38,10 @@ No paid tool is needed because the existing open-source runtime and test runner 
 <!-- [P3] numbered path with (exists)/(new) · `sequenceDiagram` or `flowchart` with the same names · `erDiagram` with a `New:` line,
      or `Data: none - <why>` · states, or `States: none - <why>` · **Changes underneath** with the row `shared code` naming every caller -->
 
-This reuses the existing `BaseHTTPRequestHandler` dispatch and `Handler.answer` JSON response path instead of adding a router or a second response writer. The only new outcome rule is an exact request-target choice in `Handler.do_GET`, which the existing tests reach through a real HTTP server.
+This reuses the existing `BaseHTTPRequestHandler` dispatch and `Handler.answer` JSON response path instead of adding a router or a second response writer. The only new outcome rule is an exact original-request-target choice in `Handler.do_GET`, which the existing tests reach through a real HTTP server.
 
-1. An HTTP client's GET request target -> `service.app.Handler` (exists) - the standard-library server parses the request and invokes `do_GET` without changing the target.
-2. `service.app.Handler.do_GET` (exists) - exact `/healthz` selects status 200 and a static body decoding to `{"status": "ok"}`; the existing exact `/` branch and final fallback remain unchanged.
+1. An HTTP client's GET request target -> `service.app.Handler` (exists) - the standard-library server parses the request and invokes `do_GET`; its original request line retains the target even when the parser rewrites a leading `//` in `self.path`.
+2. `service.app.Handler.do_GET` (exists) - exact original target `/healthz`, obtained as `self.requestline.split()[1]`, selects status 200 and a static body decoding to `{"status": "ok"}`; the existing exact `/` branch and final fallback remain unchanged.
 3. `service.app.Handler.answer` (exists) - serializes the selected body and emits the status, `Content-Type: application/json`, and content length; out: the HTTP response, with nothing persisted or sent elsewhere.
 
 ```mermaid
@@ -65,7 +65,7 @@ States: none - each response is independent and static; no entity or screen chan
 | --- | --- |
 | domain | none - no domain term or meaning changes |
 | stored data | nothing to migrate; no stored data exists in this path |
-| readers | none - no existing reader consumes new data |
+| readers | `README.md:5-8` gains the exact `GET /healthz` response row and limits its fallback row to paths other than `/` and `/healthz`, so the documented contract stays accurate; no runtime reader consumes new data |
 | shared code | `Handler.do_GET` gains one sibling branch; `Handler.answer(self, status, body)` and `serve(host="127.0.0.1", port=8080)` keep their signatures and existing behavior. `grep -R -n -E 'Handler|answer\(|GREETING|do_GET|serve\(' service tests scripts README.md` finds `service/app.py:28` passing `Handler` to `ThreadingHTTPServer`, which dispatches `do_GET`; `service/__main__.py:4` calling `serve`; and `tests/test_app.py:24-25,48-58` substituting the server and checking that entry point. The HTTP tests at `tests/test_app.py:29-42` exercise `do_GET` and `answer`; there are no other repository callers. |
 
 ## Surface
@@ -73,7 +73,7 @@ States: none - each response is independent and static; no entity or screen chan
 
 | Route | In | Out | Status | Who |
 | --- | --- | --- | --- | --- |
-| `GET /healthz` | Exact request target `/healthz` only, with no query string; no headers or body are used | JSON decoding to exactly `{"status": "ok"}`, with `Content-Type: application/json` | `200` | Anyone |
+| `GET /healthz` | Exact original request target `/healthz` only, with no query string; no headers or body are used | JSON decoding to exactly `{"status": "ok"}`, with `Content-Type: application/json` | `200` | Anyone |
 
 ## Commands
 <!-- [P3] added. Only what the criteria already promise, in one place. -->
@@ -86,7 +86,7 @@ None - no command is added or changed; the existing `make test` and the Live tes
 ## Landing
 <!-- [P3] one-way doors with the literal shape and the rejected way, or `None - <why nothing here is one-way>` -->
 
-None - one exact-target branch in the existing handler is reversible, adds no dependency, and touches no stored data. A routing framework was rejected because it would add a dependency and rewrite working dispatch for one static route; URL parsing or normalization was rejected because it could accept `/healthz?verbose=true`, violating criterion 7.
+None - one exact-original-target branch in the existing handler is reversible, adds no dependency, and touches no stored data. A routing framework was rejected because it would add a dependency and rewrite working dispatch for one static route. Selecting from `self.path` was rejected because the parser rewrites leading `//`; URL decoding, parsing, or normalization was rejected because it could accept query-bearing or percent-encoded lookalikes, violating criterion 7.
 
 | One-way door | Literal shape | Alternative rejected |
 | --- | --- | --- |
@@ -116,7 +116,7 @@ None - one exact-target branch in the existing handler is reversible, adds no de
 | --- | --- |
 | Time and dates | Responses contain no clock-derived value and do not vary by time or date; criteria 1–9 hold on every request. |
 | Overlap and races | Existing `ThreadingHTTPServer` requests remain independent; the static bodies are not mutated and no shared state is added, so concurrent requests receive their own criterion 1–9 response. |
-| Errors and refusals | `/healthz/`, `/healthz?verbose=true`, `/healthz/extra`, and every other GET target except exact `/` and `/healthz` retain the 404 JSON response in criteria 7–9. Non-GET behavior is unchanged and out of scope. |
+| Errors and refusals | `/healthz/`, `/healthz?verbose=true`, `/healthz/extra`, `//healthz`, `///healthz`, `/health%7A`, `/%68ealthz`, and every other GET target except exact `/` and `/healthz` retain the 404 JSON response in criteria 7–9. Non-GET behavior is unchanged and out of scope. |
 | Process ends or hangs | No process management, dependency call, retry, or blocking work is added; existing start and stop behavior remains unchanged. A stopped service has no health response, while a running service returns the static response without waiting on another system. |
 | Limits and sizes | No feature-specific limit, request-body read, or response-size change is introduced beyond the small static JSON body; request-target routing follows criteria 1–9 without a new bound. |
 | Missing or malformed input | Existing `BaseHTTPRequestHandler` parsing remains before `do_GET` and is not changed. A valid GET with an absent health target uses criteria 4–9; malformed HTTP keeps the parser's existing refusal behavior rather than entering the health branch. |
