@@ -135,6 +135,7 @@ None - no command is added or changed; see Surface
 | Service has ended | Nobody answers: the connection is refused, and `curl` ends with exit code 7. That is the signal that the service is down |
 | Another client hangs | `GET /healthz` still answers 200, because each connection has its own thread |
 | Limits and sizes | A request line over 65,536 bytes gets 414 from `http.server`, as today |
+| Beginnings of the address: `/health`, `/h` | 404, criterion 3 |
 | Near misses: `/healthz/`, `/healthz?x=1`, `/healthz?`, `/healthz/x`, `/healthzz`, `/HEALTHZ`, `/%68ealthz` | 404, criterion 3 |
 | Repeated slashes at the start: `//healthz`, `//` | The answers of criteria 1 and 2 |
 | Full address in the request line: `GET http://127.0.0.1/healthz` | 404 as today, criterion 3: the path handed on is not exactly `/healthz` |

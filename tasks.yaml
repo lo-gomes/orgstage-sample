@@ -1,16 +1,17 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 # estimate: the whole ticket, every session of every role from the first to the last, not only this plan's tasks
 estimate:
-  expected: {tokens: 1080000, usd: 11, hours: 1.5, sessions: 20}
-  at_most: {tokens: 1700000, usd: 17, hours: 3.5, sessions: 30}
+  expected: {tokens: 1590000, usd: 16, hours: 2.2, sessions: 28}
+  at_most: {tokens: 2150000, usd: 22, hours: 4.5, sessions: 38}
   depends_on: >-
-    How many rounds are refused. Tokens: 485,255 in the first 9 sessions, so about 54,000 for each session; 18 sessions
+    How many rounds are refused. Tokens: 962,697 in the first 17 sessions, so about 57,000 for each session; 26 sessions
     are the least, expected is one more refused round of two sessions, the most leaves room for 12 sessions above the
-    least and is the same figure as in the first version of this plan. Hours: working time of the agents only, for the
-    whole ticket. All roles are taken to write about as fast as the planner, 7.25 seconds for each 1,000 tokens. The
-    most counts every token as written; the expected figure counts about two thirds, as the rest is read. The checks
-    take seconds here. Waiting for the operator is not counted. Dollars: not measured, because the price list could not
-    be reached; the figure assumes 10 dollars for each million tokens and leaves out what comes from a cache.
+    least. That is more than the most of the earlier version of this plan (1,700,000 tokens, 30 sessions), because the
+    verifier's finding adds one task and a second check of the finished feature. Hours: working time of the agents only,
+    for the whole ticket. All roles are taken to write about as fast as the planner, 7.25 seconds for each 1,000 tokens.
+    The most counts every token as written; the expected figure counts about two thirds, as the rest is read. The checks
+    take seconds here. Waiting for the operator is not counted. Dollars: not measured; the figure assumes 10 dollars for
+    each million tokens and leaves out what comes from a cache.
 decisions: []
 no_code: {}
 tasks:
@@ -118,3 +119,52 @@ tasks:
     live_command: >-
       make run-background && curl -fsS -w '\n%{http_code} %{content_type}\n' http://127.0.0.1:8080/healthz
     expected_lines: 60       # 2 in service/app.py, 1 in README.md, the rest in tests/test_app.py
+  - key: T2
+    kind: tests_only
+    title: "Prove that a path shorter than /healthz is not found"
+    slice: S1
+    criteria: [3]
+    points:
+      - finding: G1
+        words: >-
+          criterion 3: No test sends a path that is shorter than /healthz, such as /health. Two planted faults pass all
+          9 tests. The committed code is right; only the test is missing.
+        no_test: null
+    depends_on: [T1]
+    files:
+      - service/app.py       # the code under test; it is right and stays as it is unless the test shows otherwise
+    test_files:
+      - tests/test_app.py
+    new_packages: []
+    stubs: []
+    interfaces:
+      takes:
+        - "T1: service/app.py Handler.do_GET, which compares self.path with == to / and /healthz and answers 404 to the rest"
+        - "T1: tests/test_app.py test_only_the_exact_paths_are_found(port), with its list paths and the helper get(port, path) -> (status, content type, body read as JSON)"
+      gives: []
+    design_parts:
+      - "Must never"
+      - "Edge cases"
+    behaviours:
+      - behaviour: >-
+          GET of a path that is only the beginning of /healthz is not found: /health and /h each answer status 404,
+          Content-Type application/json, body {"error": "not found"}. Both paths are added to the list in the existing
+          test test_only_the_exact_paths_are_found. Every path already in that list stays, each failure still names its
+          path, and no other test changes.
+        kind: guard
+        replaces: []
+        fails_without: >-
+          These wrong builds pass all tests today and must fail: `elif "/healthz".startswith(self.path):` answers
+          /health and /h with 200 {"status": "ok"}; `elif self.path in ("/healthz", "/health"):` answers /health with
+          200; `elif self.path in ("/healthz", "/h"):` answers /h with 200.
+        places: ["service/app.py Handler.do_GET"]
+        test: test_only_the_exact_paths_are_found
+    review_focus:
+      - { risk: "The comparison is turned round, \"/healthz\".startswith(self.path), so every beginning of /healthz is found.", test: test_only_the_exact_paths_are_found }
+      - { risk: "/health is accepted as a second name of /healthz.", test: test_only_the_exact_paths_are_found }
+      - { risk: "A path already in the list is lost while the new ones are added, so an older fault passes again.", test: test_only_the_exact_paths_are_found }
+    hard: false
+    hard_kinds: []
+    hard_reason: "Not hard: two more paths in the list of an existing test; the code stays as it is."
+    live_command: null
+    expected_lines: 2        # both in tests/test_app.py
