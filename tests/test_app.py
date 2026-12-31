@@ -79,6 +79,8 @@ def test_only_the_exact_paths_are_found(port):
         "/healthz#x",
         "/x/healthz",
         "healthz",
+        "/health",
+        "/h",
     ]
     for path in paths:
         assert get(port, path) == (404, "application/json", {"error": "not found"}), path
