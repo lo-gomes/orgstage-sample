@@ -6,43 +6,25 @@ Nobody can see from outside whether the service runs. After this, one request an
 ## Must never
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
-| the greeting changes | the route for the greeting is not touched | 2 |
+| the greeting changes | P3 | 2 |
 
 ## External behavior
-None - only the standard library
+None - P3
 
 ## Existing tools
-None - the standard library does it in three lines
+None - P3
 
 ## Shape
-1. `service/app.py` (exists)
-
-```mermaid
-sequenceDiagram
-    caller->>app: 1. GET /healthz
-    app-->>caller: 200
-```
-
-Data: none - nothing is stored
-
-States: none - nothing changes over time
-
-**Changes underneath**
-
-| Front | Changes |
-| --- | --- |
-| shared code | none - `answer` is used as it is |
+P3
 
 ## Surface
-| Route | In | Out | Status | Who |
-| --- | --- | --- | --- | --- |
-| `GET /healthz` | none | `status` | `200` | anyone |
+P3
 
 ## Commands
-None - a service, not a command
+P3
 
 ## Landing
-None - nothing here is one-way
+P3
 
 ## Criteria
 
@@ -54,10 +36,7 @@ None - nothing here is one-way
 2. WHEN GET / arrives THEN the system SHALL answer 200 with the greeting as before
 
 ## Edge cases
-| Case | Expected result, or criterion |
-| --- | --- |
-| a second request | the same answer |
-| the path with a slash behind it | 404, as for any unknown path |
+P3
 
 ## Forgotten requirements
 | Kind | Criterion, or does not apply, because |
