@@ -18,12 +18,12 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
-| a body stops the service from answering others | P3 | 10, 11, 12, 13 |
-| anything from a body appears in an error answer | P3 | 9 |
-| a 200 answer carries a key or value that differs from what was sent | P3 | 2, 7 |
-| a body announced as longer than 4096 bytes is read | P3 | 5 |
-| an answer the service gives today changes | P3 | 14, 15 |
-| anything from a body appears in the log | P3 | 17 |
+| a body stops the service from answering others | Each connection has its own thread (`ThreadingHTTPServer`, as today). One deadline for the whole body, 10 seconds after the headers, ends the wait of that thread; the end of the connection or a reset ends it at once. Every way a body can be refused by the parser is caught and becomes the 400. | 10, 11, 12, 13 |
+| anything from a body appears in an error answer | The three errors are fixed texts chosen by status alone; no code path hands the body or an exception's text to an answer. Only the 200 branch gets the body. | 9 |
+| a 200 answer carries a key or value that differs from what was sent | The 200 answer is the received bytes themselves. The parser only says yes or no, and its result is thrown away, so nothing can be rounded, merged or re-encoded. A body that is not complete never reaches the parser. | 2, 7 |
+| a body announced as longer than 4096 bytes is read | The length is judged from the headers alone, before the first read of the body; the 413 and the 411 branch contain no read. | 5 |
+| an answer the service gives today changes | `do_POST` first compares the target as the client sent it (from `requestline`, not `self.path`) with `/echo`. Anything else gets the same `send_error` call that `http.server` makes today. `do_GET` and the protocol version stay as they are. | 14, 15 |
+| anything from a body appears in the log | No log call gets the body. Errors of decoding and parsing, whose texts can hold parts of it, are caught where they arise and never reach the traceback that `socketserver` prints. The connection ends after each answer, so left-over body bytes are never taken for a request line, which would be logged. | 17 |
 
 ## External behavior
 <!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
@@ -39,34 +39,106 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 | a time limit set on a Python socket counts for each read anew, not for the whole body | sandbox | 2027-01-01, Python 3.12.3, throwaway handler with a limit of 2 seconds: 8 bytes sent one per second still got 200 after 7 seconds; with one limit for the whole body the same client got 400 after 2 seconds |
 | an error that nobody catches in a handler is written to the log with its text, and that text can hold parts of the body | sandbox | 2027-01-01, Python 3.12.3: the byte FF in a body left `can't decode byte 0xff in position 7` in the log, a `KeyError` left the whole body |
 | `http.server` lets 5 connections queue; when 50 clients connect in the same instant, one is now and then reset before it gets any answer | sandbox | 2027-01-01, `request_queue_size = 5` in Python's `socketserver.py:444`; throwaway handler: 1 of 300 clients reset, and 0 of 300 with 0.02 seconds between them |
+| `http.server` makes `/echo` of `//echo` in `self.path`, while `requestline` keeps what was sent | sandbox | 2027-01-01, `parse_request` in Python 3.12.3 read; prototype: with `self.path`, `POST //echo` got another answer than today's 501 |
+| for a method it does not know, `http.server` answers with `send_error(501, "Unsupported method (%r)" % self.command)` | sandbox | 2027-01-01, `handle_one_request` in Python 3.12.3 read; prototype: the same call in `do_POST` gave the same bytes but for `Date`, for 7 targets |
+| the header parser stops at a line that is not a header field (`junk`, or `Transfer-Encoding : chunked` with a space before the colon), hides what follows, and notes a `MissingHeaderBodySeparatorDefect` in `headers.defects`; multipart types leave other defects there | sandbox | 2027-01-01, `http.client.parse_headers`, Python 3.12.3 |
+| `http.server` reads the headers through a buffer of 8192 bytes, so the operating system may already have handed over the start of a body when the headers are read | sandbox | 2027-01-01, throwaway handler: 8146 of 50,000 body bytes lay in the buffer. This is so for every `POST` today; the service never takes them out for a 413 or 411 |
+| `json.loads` with `parse_constant` raising, and numbers left as text, takes 2045 nested arrays in a thread and refuses every example of criterion 6 once the bytes were decoded as strict UTF-8 | sandbox | 2027-01-01, Python 3.12.3; about 0.3 ms for the two worst bodies together |
+| a service that speaks HTTP/1.0 sends no `100 Continue`, and answers as soon as the body is there | sandbox | 2027-01-01, prototype: `Expect: 100-continue` with the body sent at once got 200 |
+| when the service closes with body bytes unread, the client still gets the whole answer and then the end of the connection | sandbox | 2027-01-01, prototype, 413 with 0, 9, 20,000 and 100,000 unread bytes, 40 tries each: 160 whole answers, 160 normal ends, no reset. A reset after the answer was not seen here, but these tries do not rule it out |
 
 ## Existing tools
 <!-- [P3] added. Open source first, then paid. The spec writer names what it found under Sources. -->
 
 | Tool | Tried or read | Licence | Used, or why not |
 | --- | --- | --- | --- |
+| Python's `http.server` and `json` (3.12.3) | run on 2027-01-01, see External behavior | PSF-2.0 | Used: the service already stands on the first, and the second does all the parsing. Nothing is parsed by our own code but the digits of one header. |
+| orjson 3.13.0 | run on 2027-01-01 | MPL-2.0 AND (Apache-2.0 OR MIT) | Not used: the request allows the standard library only. It also refuses `1e400`, `"\ud800"` and more than about 1000 nested arrays, which must get 200. |
+| httpbin | `core.py` and LICENSE read on 2027-01-01 | ISC | Not used: it needs Flask and wraps the object with headers and address. |
+| mendhak/http-https-echo | README and `package.json` read on 2027-01-01 | its page says MIT, its `package.json` BSD-3-Clause | Not used: a separate Node service in Docker. |
+| Paid services | not searched | - | Not used: the request adds a route to this service with the standard library only, so no other service can do it. |
 
 ## Shape
 <!-- [P3] numbered path with (exists)/(new) · `sequenceDiagram` or `flowchart` with the same names · `erDiagram` with a `New:` line,
      or `Data: none - <why>` · states, or `States: none - <why>` · **Changes underneath** with the row `shared code` naming every caller -->
+
+It reuses the service's `Handler`, its `answer` and the standard library's JSON parser. All rules run in
+`service/app.py`, which the tests reach over a real connection.
+
+1. a `POST` -> `http.server` (exists) - parses request line and headers, calls `Handler.do_POST`
+2. `Handler.do_POST` (new) - target as sent is not `/echo`: today's 501; otherwise it goes on
+3. `Handler` (exists) - judges the length from the headers alone: none usable -> 411, above 4096 -> 413
+4. `Handler` (exists) - reads exactly the announced number of bytes, until one deadline 10 seconds after the headers; ended or late -> 400
+5. `json` (exists) - says whether the bytes are one JSON object in UTF-8; if not -> 400
+6. out: 200 with the very bytes that came in; `http.server` closes the connection after this and every other answer
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as http.server
+    participant H as Handler
+    participant J as json
+    C->>S: 1. POST, headers
+    S->>H: 2. do_POST
+    H-->>C: 2. not /echo: 501 as today
+    H-->>C: 3. no usable length: 411, above 4096: 413
+    C->>H: 4. body, at most 10 seconds
+    H-->>C: 4. ended early or late: 400
+    H->>J: 5. the bytes, decoded as UTF-8
+    J-->>H: 5. an object, or not
+    H-->>C: 5. not an object: 400
+    H-->>C: 6. 200, the same bytes
+    S-->>C: 6. end of the connection
+```
+
+Data: none - nothing is stored.
+
+States of one `POST /echo`; the client, which is outside, triggers all but the deadline:
+
+```mermaid
+stateDiagram-v2
+    [*] --> Judged : headers complete
+    Judged --> Closed : 411 or 413
+    Judged --> Waiting : length from 0 to 4096
+    Waiting --> Waiting : a piece arrives, same deadline
+    Waiting --> Checked : all bytes are there
+    Waiting --> Closed : client ends its sending, 400
+    Waiting --> Closed : 10 seconds are over, 400
+    Waiting --> Closed : client resets, no answer
+    Checked --> Closed : 200 or 400
+    Closed --> [*] : the thread ends
+```
+
+**Changes underneath**
+
+| Front | What changes |
+| --- | --- |
+| domain | `POST` to `/echo` was an unknown method, now it is a route; every other `POST` still gets the 501 |
+| stored data | nothing to migrate |
+| readers | `README.md` lists the calls and gets the new one |
+| shared code | `Handler.answer(status, body)` may be split so that ready bytes can be sent too; what it sends stays the same - callers (`grep -rn "answer(" service scripts tests`): `service/app.py:11` and `:13`, both in `do_GET` (criterion 15); the function `answers()` in `scripts/service.py` is another one. `Handler` itself is used by `serve` and by `tests/test_app.py:58` |
 
 ## Surface
 <!-- [P3] HTTP routes only. A program without routes: `None - no route; see Commands` -->
 
 | Route | In | Out | Status | Who |
 | --- | --- | --- | --- | --- |
+| `POST /echo` | `Content-Length` of 0 to 4096, and a body of that length: one JSON object in UTF-8 | the same object, or `{"error": "…"}` with one of three fixed texts; always `application/json` | `200`, `400`, `411`, `413` | anyone who reaches the service |
 
 ## Commands
 <!-- [P3] added. Only what the criteria already promise, in one place. -->
 
-| Command | Arguments and input | Output | Exit codes |
-| --- | --- | --- | --- |
+None - no command is added or changed; `make run-background`, `make smoke` and `make stop` stay as they are.
 
 ## Landing
 <!-- [P3] one-way doors with the literal shape and the rejected way, or `None - <why nothing here is one-way>` -->
 
 | One-way door | Literal shape | Alternative rejected |
 | --- | --- | --- |
+| what a 200 answer holds | the bytes of the request's body, unchanged, white space included | Parse and write anew: loses repeated keys, long decimals and `1e400`. Parse into pairs and `Decimal` and write with an encoder of our own: meets the criteria, but it is code we would have to get right, for the same result. |
+| how the wait for a body ends | one deadline on the monotonic clock; before each read the socket's limit is set to what is left, and afterwards back to what it was | `Handler.timeout = 10`: counts anew for each read and would also limit the headers and every `GET`. A timer thread for each request that closes the socket: a second thread for each waiting client, and a race with the answer. |
+
+- Nothing else in this change is hard to reverse. Names and the split into functions are the builder's.
 
 ## Criteria
 <!-- [P1] numbered through all slices, never renumbered; a later round appends -->
@@ -142,6 +214,24 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 
 | Case | Expected result, or criterion |
 | --- | --- |
+| the system clock is set while a client waits | no effect: the deadline uses the monotonic clock |
+| the last byte arrives just before the deadline | 200 or the 400 of criterion 12, never anything else; the answer itself is sent without the rest of that limit |
+| many clients wait at once | criteria 11 and 12; each has its own thread and its own deadline, they share nothing |
+| a client drips bytes | criterion 12: the 400 after 10 seconds, counted once |
+| a client resets while the service waits | criterion 13: no answer, the thread ends, nothing from the body in the log |
+| a client leaves while an answer is being sent | as for `GET` today: a traceback without any of the body may reach the log, the service goes on |
+| the service is stopped while clients wait | as today: waiting threads do not hold it up, the connections end |
+| length 0; 4096; 4097; 5000 digits; leading zeros | 400; read; 413; 413; the zeros do not count (criteria 4 to 6) |
+| a header line longer than 65,536 bytes, or more than 100 headers | as today: 431 from `http.server`, before the service's own code runs |
+| a line among the headers that is not a header field, such as `Transfer-Encoding : chunked` | 411: the parser hides what follows it, so no length can be trusted |
+| `Transfer-Encoding` together with a length of 5000 | 411, because the length is not usable (criterion 4) |
+| `POST //echo`, `POST http://host/echo` | 501 as today: not exactly `/echo` (criterion 14) |
+| `GET`, `PUT` or `HEAD` of `/echo` | as today (criterion 15) |
+| 2045 nested arrays; a number of 4089 digits | 200 (criteria 1 and 2) |
+| bytes beyond the announced length | never looked at: only the announced bytes are judged, and the connection ends after the answer |
+| `Expect: 100-continue` | no `100` is sent, as today; a client that waits for one sends its body after a moment of its own, and has the 10 seconds |
+| `Connection: keep-alive` | the connection ends all the same, as today |
+| the same request a second time | the same answer; nothing is kept |
 
 ## Forgotten requirements
 <!-- [P1] added. All nine rows stay. -->

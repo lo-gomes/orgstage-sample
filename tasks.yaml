@@ -1,0 +1,218 @@
+# tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
+# estimate: the whole ticket, every session of every role from the first to the last, not only this plan's tasks; your order holds the measured figures
+estimate:
+  expected: {tokens: 1720000, usd: 0, hours: 3.5, sessions: 20}
+  at_most: {tokens: 3000000, usd: 0, hours: 6, sessions: 35}
+  depends_on: >-
+    Used so far: 514,984 tokens in 6 sessions. The order's own figures give about 86,000 tokens for each session still
+    to come. One hard task needs 11 more sessions if nothing is refused (this plan, its review, six for the task, three
+    for the finished feature), which makes 17 sessions and about 1,460,000 tokens. Expected adds three sessions for
+    refused rounds, the most adds eighteen. The hours count 7.25 seconds for 1,000 tokens as if every token were
+    written, so they are on the high side for writing and leave room for the checks (one run of the tests takes about
+    40 seconds); waiting for the operator is not in them. usd is 0 because the order gives no price, not because it
+    costs nothing.
+decisions: []              # lasting decisions proposed, kept in the ledger: {decision, reason, supersedes}; the kernel gives the id
+no_code: {}                # criterion number: reason why no fault can be planted for it. The plan reviewer judges each.
+tasks:
+  - key: T1
+    kind: change           # change | tests_only | check_repair | merge
+    title: "Add POST /echo with its errors and its limit of 10 seconds"
+    slice: S1              # may be missing only for check_repair and merge
+    criteria: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+    points: []             # fix tasks: {finding, words, no_test: reason or null}; every finding of the round is in one task
+    depends_on: []
+    files: [service/app.py, README.md]
+    test_files: [tests/test_app.py]
+    new_packages: []
+    stubs: []
+    interfaces: { takes: [], gives: [] }      # exact names and signatures shared with other tasks
+    design_parts:
+      - "Must never"
+      - "External behavior"
+      - "Shape"
+      - "Surface"
+      - "Landing"
+      - "Edge cases"
+      - "Out of scope"
+    behaviours:
+      - behaviour: >-
+          POST /echo with a usable Content-Length of at most 4096 and a body of that length that is one JSON object in
+          UTF-8 gets 200, Content-Type application/json and that object. Examples of criterion 1, an object of exactly
+          4096 bytes and 2045 nested arrays included. The request's Content-Type does not matter: none, text/plain,
+          multipart/form-data. README.md lists the new call in its table; that line needs no test.
+        kind: new
+        replaces: []
+        fails_without: "Every POST gets 501 and an HTML page."
+        places: ["service/app.py: Handler.do_POST"]
+        test: test_echo_answers_with_the_object_it_was_sent
+      - behaviour: >-
+          The object in the 200 answer equals the one sent at every depth, as criterion 2 says: numbers as exact
+          decimals, repeated keys with every pair in order, lone surrogates, non-ASCII text. The test reads the answer
+          with Decimal for numbers and a list of pairs for objects, and it must also accept an answer with other white
+          space or escapes.
+        kind: new
+        replaces: []
+        fails_without: "501 today; an answer made by json.loads and json.dumps rounds, drops pairs or says Infinity."
+        places: ["service/app.py: Handler.do_POST, the 200 answer"]
+        test: test_echo_keeps_every_key_and_value
+      - behaviour: >-
+          A body that arrives in two pieces with a pause of 1 second, and of 8 seconds, is answered as if it had
+          arrived in one (criterion 3).
+        kind: new
+        replaces: []
+        fails_without: "501 today; a single read of what is there would see half a body and answer 400."
+        places: ["service/app.py: reading the body"]
+        test: test_echo_waits_for_a_body_in_pieces
+      - behaviour: >-
+          Without a usable Content-Length the answer is 411, application/json, {"error": "a length is needed"}, and it
+          comes although no body was sent. All examples of criterion 4, and: the byte A0 before the digit; a line
+          "Transfer-Encoding : chunked" (space before the colon) after "Content-Length: 2"; Transfer-Encoding together
+          with Content-Length 5000. "0002" with the body {} gets 200.
+        kind: new
+        replaces: []
+        fails_without: "501 today; int() or isdigit() takes some of these values or raises, and the connection ends without an answer."
+        places: ["service/app.py: judging the length"]
+        test: test_echo_needs_a_usable_length
+      - behaviour: >-
+          A usable Content-Length above 4096 gets 413, application/json, {"error": "too long"}, within 5 seconds although
+          the client sent not one byte of the body: 4097, 5000 times the digit 9, and 4097 behind twenty zeros. 4096
+          does not get 413.
+        kind: new
+        replaces: []
+        fails_without: "501 today; a service that reads first keeps the client waiting; int() raises for 5000 digits."
+        places: ["service/app.py: judging the length, before any read"]
+        test: test_echo_refuses_a_long_body_without_reading_it
+      - behaviour: >-
+          A complete body that is not exactly one JSON object in UTF-8 gets 400, application/json,
+          {"error": "a JSON object is needed"}. All examples of criterion 6.
+        kind: new
+        replaces: []
+        fails_without: "501 today; json.loads on the raw bytes takes NaN, UTF-16 and a byte order mark."
+        places: ["service/app.py: checking the body"]
+        test: test_echo_refuses_what_is_not_a_json_object
+      - behaviour: >-
+          Content-Length 100, then {"a": 1}, then the client closes only its sending side: 400 as in criterion 6, at
+          once and not after 10 seconds.
+        kind: new
+        replaces: []
+        fails_without: "501 today; a service that parses whatever has arrived answers 200."
+        places: ["service/app.py: reading the body"]
+        test: test_echo_refuses_a_body_cut_short
+      - behaviour: >-
+          After each error answer (400, 411, 413) the service closes the connection: a client that keeps its side open,
+          also one that asked for Connection: keep-alive, reads the end of the connection within 5 seconds. After an
+          answer with unread body bytes the test takes a ConnectionResetError for the end too.
+        kind: new
+        replaces: []
+        fails_without: "501 today, so the expected status is missing; with HTTP/1.1 and keep-alive the connection would stay open."
+        places: ["service/app.py: the 400, 411 and 413 answers"]
+        test: test_echo_closes_the_connection_after_an_error
+      - behaviour: >-
+          q7Zx from a body is nowhere in the raw error answer, status line and headers included: as the body of a 400, of
+          a 411 and of a 413, and as the half that arrived before the 400 of the 10 seconds. The expected status is
+          checked as well.
+        kind: new
+        replaces: []
+        fails_without: "501 today, so the expected status is missing; an answer with the parser's message or the body would show it."
+        places: ["service/app.py: the 400, 411 and 413 answers"]
+        test: test_echo_errors_hold_nothing_from_the_body
+      - behaviour: >-
+          After each of 400, 411, 413 and the 400 of the 10 seconds, the next GET / of another client gets 200 and the
+          greeting, and the next valid POST /echo gets 200.
+        kind: new
+        replaces: []
+        fails_without: "POST /echo gets 501 today."
+        places: ["service/app.py: Handler.do_POST"]
+        test: test_others_are_served_after_each_error
+      - behaviour: >-
+          While 50 clients, connected one after another, have each announced 8 bytes, sent 4 and wait, GET / of another
+          client gets 200 within 5 seconds. The test first shows that the 50 really wait: their threads live and none of
+          them has an answer.
+        kind: new
+        replaces: []
+        fails_without: "The 50 get 501 at once today, so nobody waits; a service with one thread would not answer GET /."
+        places: ["service/app.py: reading the body, serve"]
+        test: test_waiting_clients_do_not_hold_up_others
+      - behaviour: >-
+          A body that is not complete 10 seconds after the end of the headers gets the 400 of criterion 6, no sooner than
+          10 and no later than 15 seconds after the headers were sent: half a body and then nothing; {"a": 1} with one
+          byte every 2 seconds; Content-Length 100 with {"a": 1} and then nothing. The three clients can wait at the same
+          time.
+        kind: new
+        replaces: []
+        fails_without: "501 today; without a limit the client waits for ever, with a limit for each read the dripping client gets 200."
+        places: ["service/app.py: reading the body"]
+        test: test_echo_stops_waiting_after_ten_seconds
+      - behaviour: >-
+          50 clients with half a body, connected one after another, each get that 400, and 15 seconds after the last one
+          sent its headers no thread that waited for them is left.
+        kind: new
+        replaces: []
+        fails_without: "501 today; without a limit 50 threads stay."
+        places: ["service/app.py: reading the body"]
+        test: test_no_thread_is_left_after_ten_seconds
+      - behaviour: >-
+          When a client has sent half a body and then closes the connection, or resets it (SO_LINGER with 0 seconds), the
+          thread that waited for it has ended within 5 seconds and GET / gets 200. The test first sees that thread
+          waiting. A reset leaves no traceback in the log.
+        kind: new
+        replaces: []
+        fails_without: "No thread ever waits today; a service that reads again and again after the end never leaves the loop."
+        places: ["service/app.py: reading the body"]
+        test: test_echo_stops_waiting_for_a_client_that_left
+      - behaviour: >-
+          POST to anything but exactly /echo gets today's answer byte for byte, apart from Date: 501,
+          text/html;charset=utf-8, status text and page with Unsupported method ('POST'). Targets: /, /nothing, /echo/,
+          /echo?a=1, //echo, http://x/echo, each with and without a Content-Length and body. One way that passes today:
+          compare with the answer to the unknown method BREW on the same target, with BREW replaced by POST.
+        kind: guard
+        replaces: []
+        fails_without: "A do_POST that answers 404 for other paths, or that compares self.path and so takes //echo for /echo."
+        places: ["service/app.py: Handler.do_POST, before anything else"]
+        test: test_other_posts_are_answered_as_before
+      - behaviour: >-
+          Other methods are answered as before, apart from Date: GET / 200 with the greeting, GET /nothing and GET /echo
+          404 with {"error": "not found"}, PUT /echo and HEAD /echo 501. Status line, headers and content are compared.
+        kind: guard
+        replaces: []
+        fails_without: "A change of answer() or of the protocol version that alters a header, or /echo opened for GET."
+        places: ["service/app.py: Handler.do_GET, Handler.answer"]
+        test: test_other_methods_are_answered_as_before
+      - behaviour: >-
+          Every module in service/ imports only service itself and names in sys.stdlib_module_names, wherever in the file
+          the import stands.
+        kind: guard
+        replaces: []
+        fails_without: "An import of another package, such as orjson."
+        places: ["service/"]
+        test: test_the_service_imports_only_the_standard_library
+      - behaviour: >-
+          With q7Zx in a key and in a value of the body, standard output and standard error of the service hold no q7Zx
+          for each case of criterion 17: 200, 400 for no object, 400 cut short, 400 after 10 seconds, 411, 413, a reset
+          after half the body; and neither q7Zx nor 0xff for the byte FF in the body. The test also checks that the
+          expected answers came and that the log holds the line of the 200, so that an empty log does not pass. It waits
+          until the threads have ended before it reads the log.
+        kind: new
+        replaces: []
+        fails_without: "501 today, so the expected answers are missing; an uncaught decoding error writes 0xff to the log."
+        places: ["service/app.py: Handler.do_POST, Handler.log_message, every error that is raised on the way"]
+        test: test_the_log_holds_nothing_from_a_body
+    review_focus:       # up to five {risk, test}; goes to the test author only
+      - risk: "self.path is compared: http.server has made /echo of //echo there, so today's 501 is lost"
+        test: test_other_posts_are_answered_as_before
+      - risk: "the 10 seconds are set as a limit for each read, so a client that drips bytes is never stopped"
+        test: test_echo_stops_waiting_after_ten_seconds
+      - risk: "the answer is written anew from parsed values, so numbers are rounded and repeated keys are lost"
+        test: test_echo_keeps_every_key_and_value
+      - risk: "the length goes through int() or isdigit(): +2, 1_0 and the byte B2 pass or raise, 5000 digits raise"
+        test: test_echo_needs_a_usable_length
+      - risk: "an error of decoding, parsing or reading is not caught and its text lands in the log"
+        test: test_the_log_holds_nothing_from_a_body
+    hard: true
+    hard_kinds: [concurrency, untrusted_input]         # processes | concurrency | sandboxing | security | credentials | untrusted_input | shared_state | dates
+    hard_reason: >-
+      Strangers choose the headers, the body and the pace at which it arrives, and many of them hold a thread at the same
+      time. The limit has to hold for the whole body, and nothing of it may reach an error answer or the log.
+    live_command: >-
+      make run-background && curl -sS --fail -i --data-binary '{"a": 1, "b": [true, null, "é"]}' http://127.0.0.1:8080/echo && make stop
+    expected_lines: 340
