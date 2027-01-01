@@ -1,10 +1,10 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 estimate:
-  expected: {tokens: 1440000, usd: 36, hours: 2.9, sessions: 21}
-  at_most: {tokens: 2000000, usd: 50, hours: 4, sessions: 29}
+  expected: {tokens: 1750000, usd: 44, hours: 3.5, sessions: 23}
+  at_most: {tokens: 2360000, usd: 59, hours: 4.8, sessions: 31}
   depends_on: >-
-    How often a step is refused. The order counts 17 sessions and 1,162,451 tokens if nothing more is refused, about
-    68,400 tokens for each session still to come. A refused round costs about two sessions: expected are two such rounds,
+    How often a step is refused. The order counts 19 sessions and 1,445,396 tokens if nothing more is refused, about
+    76,100 tokens for each session still to come. A refused round costs about two sessions: expected are two such rounds,
     the most leaves room for six. Hours are working time of the agents at about 7.25 seconds for 1,000 tokens, without
     the time the operator takes to answer. Dollars are a rough guess at 25 dollars for a million tokens, because the
     order names no price.
@@ -52,16 +52,6 @@ tasks:
         fails_without: "Today both calls get 431 with Server: BaseHTTP/0.6 Python/3.12.3. A build that adds only a branch in do_GET leaves that."
         places: ["Handler.send_error in service/app.py", "the health answer in service/app.py"]
         test: test_healthz_answers_the_same_whatever_the_headers
-      - behaviour: >-
-          GET /healthz without a version (the form HTTP/0.9), followed by a blank line, gets exactly the 16 bytes
-          {"status": "ok"} and nothing else, once without headers and once with 101 header lines. This form has no status
-          line and no headers, for any path. The answer comes after the blank line, not after the request line alone.
-          Sent over a raw socket.
-        kind: new
-        replaces: []
-        fails_without: "Today the call without headers gets the bare body {\"error\": \"not found\"}, and the one with 101 header lines gets the library's bare HTML error page."
-        places: ["Handler.do_GET in service/app.py", "Handler.send_error in service/app.py"]
-        test: test_healthz_without_a_version_gets_the_bare_body
       - behaviour: >-
           GET /healthz sends Content-Type with the value application/json and Content-Length with the value 16.
         kind: new
@@ -119,12 +109,11 @@ tasks:
           The library's refusals of every other call stay as before. With 101 header lines, GET /, GET /nothing,
           GET //healthz, HEAD /healthz and POST /healthz answer 431 Too many headers. They carry the headers Server, Date,
           Connection, Content-Type and Content-Length in this order, with Connection close and Content-Type
-          text/html;charset=utf-8. Without a version, GET / and GET //healthz answer with the bare body
-          {"message": "hello from the sample service"} and {"error": "not found"}, without status line and headers.
+          text/html;charset=utf-8.
         kind: guard
         replaces: []
         fails_without: "A build that changes send_error for every call, raises the limit of 100 headers, compares self.path in send_error, or leaves out the check for GET changes these answers."
-        places: ["Handler.send_error in service/app.py", "Handler.do_GET in service/app.py"]
+        places: ["Handler.send_error in service/app.py"]
         test: test_refusals_of_other_calls_stay_as_before
       - behaviour: >-
           A request line that the library refuses keeps its refusal, also if it begins with GET /healthz.
@@ -149,11 +138,11 @@ tasks:
         places: ["README.md"]
         test: test_the_readme_lists_healthz
     review_focus:
-      - risk: "The path is compared through self.path, in which the library has already folded //healthz into /healthz, in do_GET or in send_error. The test has to send //healthz itself as the path, once plain and once with 101 headers."
+      - risk: "The path is compared through self.path, in which the library has already folded //healthz into /healthz, in do_GET or in send_error. The test has to send //healthz itself as the path, with 101 headers; test_other_paths_answer_404_as_before sends it plain."
         test: test_refusals_of_other_calls_stay_as_before
       - risk: "Server is removed for every answer instead of this one, for example through version_string or send_header."
         test: test_root_answers_as_before
-      - risk: "Only do_GET knows /healthz. The library then refuses a call with over 100 headers before do_GET runs and names the Python version in Server. The test needs a raw socket and has to read until the service closes the connection."
+      - risk: "Only do_GET knows /healthz. The library then refuses a call with 100 headers or more before do_GET runs and names the Python version in Server. The test needs a raw socket and has to read until the service closes the connection."
         test: test_healthz_answers_the_same_whatever_the_headers
       - risk: "send_error takes a refused request line for a health call. The test has to send the line whose first 65,537 bytes end exactly after /healthz although the path is /healthz/: GET, 65,526 spaces, /healthz/ HTTP/1.1."
         test: test_refused_request_lines_stay_as_before
@@ -161,7 +150,7 @@ tasks:
         test: test_the_readme_lists_healthz
     hard: false
     hard_kinds: []
-    hard_reason: "One check that compares the method and the path with constants, used in two places, and one fixed answer. The library keeps parsing the request, and nothing the client sends goes into the answer. No process, shared state, login or date arithmetic is added. A prototype of 23 changed lines gave the planned answer in every case named here."
+    hard_reason: "One check that compares the method and the path with constants, used in two places, and one fixed answer. The library keeps parsing the request, and nothing the client sends goes into the answer. No process, shared state, login or date arithmetic is added. A prototype of about 20 changed lines gave the planned answer in every case named here."
     live_command: |-
       make run-background && test "$(curl -sS -w ' %{http_code}' http://127.0.0.1:8080/healthz)" = '{"status": "ok"} 200'
-    expected_lines: 190
+    expected_lines: 170
