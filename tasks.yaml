@@ -1,11 +1,11 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 # estimate: the whole ticket, every session of every role from the first to the last, not only this plan's tasks; your order holds the measured figures
 estimate:
-  expected: {tokens: 2200000, usd: 0, hours: 4.5, sessions: 24}
-  at_most: {tokens: 3700000, usd: 0, hours: 7.5, sessions: 40}
+  expected: {tokens: 2350000, usd: 0, hours: 4.7, sessions: 26}
+  at_most: {tokens: 3900000, usd: 0, hours: 7.9, sessions: 42}
   depends_on: >-
-    Used so far: 1,096,539 tokens in 12 sessions, about 91,000 for each. The order counts 21 sessions and about
-    1,919,000 tokens for the least, with nothing refused; six of the sessions to come are for the one hard task and
+    Used so far: 1,258,397 tokens in 14 sessions, about 90,000 for each. The order counts 23 sessions and about
+    2,067,000 tokens for the least, with nothing refused; six of the sessions to come are for the one hard task and
     three for the finished feature. Expected adds three sessions for refused rounds, the most adds nineteen. The hours
     count 7.25 seconds for 1,000 tokens as if every token were written, so they are on the high side for writing and
     leave room for the checks (one run of the tests takes about a minute, most of it waiting); waiting for the operator
@@ -144,8 +144,9 @@ tasks:
         places: ["service/app.py: reading the body, serve"]
         test: test_waiting_clients_do_not_hold_up_others
       - behaviour: >-
-          A body that is not complete 10 seconds after the end of the headers gets the 400 of criterion 6, no sooner than
-          10 and no later than 15 seconds after the headers were sent. Six clients, which can wait at the same time:
+          A body that is not complete in time gets the 400 of criterion 6, no sooner than 10 and no later than 15 seconds
+          after the headers were sent. The service counts 10 seconds from the start of do_POST; the operator calls that
+          exact enough (AD-903), so no test asks for more than these bounds. Six clients, which can wait at the same time:
           (1) half a body at once and then nothing; (2) {"a": 1} with one byte every 2 seconds; (3) Content-Length 100
           with {"a": 1} and then nothing; (4) no byte of the body for 8 seconds, then half a body, then nothing; (5) not
           one byte of the body; (6) the request line, 6 seconds later the rest of the headers and half a body, then
@@ -215,7 +216,7 @@ tasks:
     review_focus:       # up to five {risk, test}; goes to the test author only
       - risk: "http.server's default buffer takes the body out of the socket with the headers, before the length is judged"
         test: test_echo_refuses_a_long_body_without_reading_it
-      - risk: "the 10 seconds count for each read or each piece, or start at the first byte of the body instead of the end of the headers"
+      - risk: "the 10 seconds count for each read or each piece, or start at the first byte of the body or at the connection instead of the start of do_POST"
         test: test_echo_stops_waiting_after_ten_seconds
       - risk: "the answer is written anew from parsed values, so numbers are rounded and repeated keys are lost"
         test: test_echo_keeps_every_key_and_value
@@ -229,5 +230,5 @@ tasks:
       Strangers choose the headers, the body and the pace at which it arrives, and many of them hold a thread at the same
       time. The limit has to hold for the whole body, and nothing of it may reach an error answer or the log.
     live_command: >-
-      make run-background && curl -sS --fail -i --data-binary '{"a": 1, "b": [true, null, "é"]}' http://127.0.0.1:8080/echo && make stop
+      make run-background && ( curl -sS --fail -i --data-binary '{"a": 1, "b": [true, null, "é"]}' http://127.0.0.1:8080/echo; code=$?; make stop && exit $code )
     expected_lines: 385
