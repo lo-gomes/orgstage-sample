@@ -185,3 +185,5 @@ None - no design source specifies a different product.
 ## Fix task evidence
 
 T3 guards criterion 5 without changing the service. Python's `BaseHTTPRequestHandler.handle_one_request` passes `Unsupported method ('POST')` to `send_error` when no `do_POST` exists. The Python 3.12.3 standard-library `send_error` formats the complete HTML using `error_message_format` and the 501 explanation `Server does not support this operation`. The test must fix the full pre-change body independently of the handler, not reconstruct the expected body from its current template.
+
+T4 guards the legacy HEAD response without changing the service. A raw `HEAD / HTTP/1.1` request with `Connection: close` to the shipped `Handler` on Python 3.12.3 returned `HTTP/1.0 501 Unsupported method ('HEAD')`, `Content-Length: 357`, and no body. The length advertises the error representation that HEAD suppresses; it is not the length of the transmitted body.

@@ -1,7 +1,7 @@
 estimate:
-  expected: {tokens: 3300000, usd: 112, hours: 9, sessions: 67}
-  at_most: {tokens: 4100000, usd: 236, hours: 15, sessions: 83}
-  depends_on: "Whole ticket includes 2660513 tokens and 54 sessions already used. One non-hard fix requires at least 63 sessions and about 3103931 tokens overall without refusals; expected allows four further sessions and the maximum allows twenty. Tokens, cost and hours are estimates, not measured spend or elapsed time, and depend on review refusals and repair rounds."
+  expected: {tokens: 3520000, usd: 125, hours: 11, sessions: 72}
+  at_most: {tokens: 4400000, usd: 250, hours: 18, sessions: 90}
+  depends_on: "Whole ticket includes 2880444 tokens and 59 sessions already used. This planning, its review, one non-hard task and final feature review require at least 68 sessions and about 3319833 tokens overall without refusals. Expected allows four extra sessions; maximum allows twenty-two. Tokens, cost and hours are estimates, not measured spend or elapsed time, and depend on review refusals and repair rounds."
 decisions: []
 no_code: {}
 tasks:
@@ -162,3 +162,40 @@ tasks:
     hard_reason: "One guard using the existing in-process threaded server fixture and HTTP client; no program or process changes."
     live_command: null
     expected_lines: 40
+  - key: T4
+    kind: tests_only
+    title: Guard the legacy unsupported HEAD reason and advertised length
+    slice: S1
+    criteria: [5]
+    points:
+      - finding: X1
+        words: "The HEAD assertion at tests/test_app.py:143 omits the legacy reason phrase and Content-Length. Adding an explicit HEAD handler with send_error(501) changes the reason from Unsupported method ('HEAD') to Not Implemented and changes the advertised length, yet all 63 tests pass. Assert the legacy reason phrase and advertised length in the raw HEAD response."
+        no_test: null
+    depends_on: [T3]
+    files: [service/app.py]
+    test_files: [tests/test_app.py]
+    new_packages: []
+    stubs: []
+    interfaces:
+      takes:
+        - "Existing tests/test_app.py session fixture port and service.app.Handler; the shipped handler is correct and service/app.py is listed only in case the test shows otherwise. Existing send(port, request_line) discards the reason and Content-Length; retain its interface."
+      gives:
+        - "test_head_preserves_legacy_error_reason_and_length in tests/test_app.py; no program interface changes."
+    design_parts: [Must never, Edge cases, Fix task evidence]
+    behaviours:
+      - behaviour: "A raw HEAD / HTTP/1.1 request preserves the HTTP/1.0 501 status line with reason Unsupported method ('HEAD'), Content-Type text/html;charset=utf-8, Content-Length 357, and no transmitted body. Assert the fixed literal reason and length from the raw response, not values derived from the current handler or the empty response body."
+        kind: guard
+        replaces: []
+        fails_without: "The existing HEAD test only checks status code, content type and empty body. Adding do_HEAD that calls send_error(501) changes the reason to Not Implemented and the advertised length while those assertions pass. This guard passes on the shipped handler and fails against that fault."
+        places: ["service/app.py Handler", "running HTTP service"]
+        test: test_head_preserves_legacy_error_reason_and_length
+    review_focus:
+      - {risk: "The test discards the reason or checks only the status code", test: test_head_preserves_legacy_error_reason_and_length}
+      - {risk: "The test omits the advertised length or derives it from the empty HEAD body", test: test_head_preserves_legacy_error_reason_and_length}
+      - {risk: "The expected reason or length is generated from the handler under test, hiding a changed error response", test: test_head_preserves_legacy_error_reason_and_length}
+      - {risk: "A high-level HEAD client hides an incorrectly transmitted body", test: test_head_preserves_legacy_error_reason_and_length}
+    hard: false
+    hard_kinds: []
+    hard_reason: "One guard using the existing in-process threaded server fixture and a raw socket; no program or process changes."
+    live_command: null
+    expected_lines: 35
