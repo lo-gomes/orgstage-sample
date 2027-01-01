@@ -165,6 +165,24 @@ def test_head_preserves_legacy_error_reason_and_length(port, path):
     assert body == b""
 
 
+def test_head_criterion_5_closes_connection_without_close_header(port):
+    # A HEAD handler that keeps HTTP/1.1 connections alive must fail this guard.
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+        connection.sendall(b"HEAD / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        reply, closed = b"", False
+        try:
+            while chunk := connection.recv(4096):
+                reply += chunk
+            closed = True
+        except TimeoutError:
+            pass
+    head, separator, body = reply.partition(b"\r\n\r\n")
+    assert head.split(b"\r\n", 1)[0] == b"HTTP/1.0 501 Unsupported method ('HEAD')"
+    assert separator == b"\r\n\r\n"
+    assert body == b""
+    assert closed
+
+
 @pytest.mark.parametrize("path", ["/"], ids=["criterion-5"])
 def test_post_preserves_legacy_error_reason_and_body(port, path):
     # An explicit do_POST with a different 501 message changes the reason and body.
