@@ -184,6 +184,23 @@ def test_echo_answers_with_the_object_it_was_sent(port):
         body = b'{"typed": "' + content_type + b'"}'
         answer = post(port, body, b"Content-Type: " + content_type)
         assert json.loads(check_echo(answer, content_type)) == {"typed": content_type.decode()}
+    # a client that asks to keep the connection: it ends all the same
+    for value in (b"keep-alive", b"Keep-Alive"):
+        body = b'{"kept": "' + value + b'"}'
+        with connect(port) as client:
+            send(client, head(length(len(body)), b"Connection: " + value) + body)
+            raw, ended = receive(client)
+        assert json.loads(check_echo(raw, value)) == {"kept": value.decode()}
+        assert ended, f"the connection stayed open after the 200 for Connection: {value!r}"
+    # bytes behind the announced ones are never looked at, sent with the headers or with the last piece
+    for body, behind in ((b'{"a": 1}', b"}"), (b'{"b": 2}', b'{"c": 3}'), (b"{}", b"\xff" * 5000)):
+        answer = exchange(port, head(length(len(body))) + body + behind)
+        assert json.loads(check_echo(answer, behind[:20])) == json.loads(body)
+    with connect(port) as client:
+        send(client, head(length(8)) + b'{"d"')
+        assert until(lambda: unread(port, client) == 0 or answered(client)), "the first piece was not read"
+        send(client, b': 4}{"e": 5}')
+        assert json.loads(check_echo(receive(client)[0], "bytes behind the second piece")) == {"d": 4}
 
 
 def number(text):
@@ -327,6 +344,9 @@ def test_echo_refuses_what_is_not_a_json_object(port):
     ]
     for body in bodies:
         check_error(post(port, body), 400, body)
+    # only the announced bytes are judged, and these are no object, although all that was sent is one
+    for announced, sent in ((7, b'{"a": 1}'), (1, b"{}"), (0, b'{"b": 2}')):
+        check_error(exchange(port, head(length(announced)) + sent), 400, (announced, sent))
 
 
 def test_echo_refuses_a_body_cut_short(port):
@@ -362,18 +382,21 @@ def test_echo_closes_the_connection_after_an_error(port):
 def test_echo_errors_hold_nothing_from_the_body(port):
     """Criterion 9."""
     text = b'{"q7Zx-key": "q7Zx-value"'
-    cases = [
+    nan = text + b', "n": NaN}'
+    not_utf8 = text + b', "b": "\xff"}'
+    complete = [
         (400, head(length(len(text))) + text),
-        (400, head(length(len(text) + 7)) + text + b': NaN}'),
-        (400, head(length(len(text) + 3)) + text + b'\xff"}'),
+        (400, head(length(len(nan))) + nan),
+        (400, head(length(len(not_utf8))) + not_utf8),
         (400, head(length(13)) + b'["q7Zx-item"]'),
         (411, head() + text),
         (411, head(length(b"abc")) + text),
         (413, head(length(5000)) + text),
-        (400, head(length(2 * len(text))) + text),  # half, then the 10 seconds
     ]
-    for status, request in cases:
-        raw = exchange(port, request, wait=20)
+    half = (400, head(length(2 * len(text))) + text)  # answered after the 10 seconds
+    # a complete body is answered within 5 seconds, so that none of these waits for bytes that never come
+    for status, request, wait in [(*case, 5) for case in complete] + [(*half, 20)]:
+        raw = exchange(port, request, wait)
         assert b"q7Zx" not in raw, raw[:500]
         check_error(raw, status, request)
 
