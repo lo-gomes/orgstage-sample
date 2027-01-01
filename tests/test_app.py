@@ -340,6 +340,9 @@ def test_echo_needs_a_usable_length(port):
         [chunked], [length(2), chunked], [chunked, length(2)], [length(5000), chunked],
         [length(2), b"Transfer-Encoding : chunked"], [length(2), b"junk"],
     ]
+    # only spaces and tabs around the digits do not count: any other sign before or behind them does
+    for sign in (bytes([code]) for code in range(0x21, 0x7f) if not chr(code).isdigit()):
+        unusable += [[length(sign + b"2")], [length(b"2" + sign)]]
     for fields in unusable:
         check_error(exchange(port, head(*fields)), 411, fields)
     for empty in (b"Transfer-Encoding:", b"Transfer-Encoding: \t"):
@@ -520,8 +523,8 @@ def test_echo_stops_waiting_after_ten_seconds(port):
     line, _, rest = head(length(8)).partition(b"\r\n")
     cases = {
         "half a body, then nothing": ([(0, head(length(8)) + b'{"a"')],),
-        # at the odd seconds, so that no byte is sent just when the answer is due
-        "one byte every 2 seconds": ([(0, head(length(8)))], [(1 + 2 * i, body[i:i + 1]) for i in range(8)]),
+        # from 1.5 seconds on: the fifth byte comes half a second before the answer is due and must not hasten it
+        "one byte every 2 seconds": ([(0, head(length(8)))], [(1.5 + 2 * i, body[i:i + 1]) for i in range(8)]),
         "an object, but less than announced": ([(0, head(length(100)) + body)],),
         "the first piece after 8 seconds": ([(0, head(length(8)))], [(8, b'{"a"')]),
         "not one byte of the body": ([(0, head(length(8)))],),
