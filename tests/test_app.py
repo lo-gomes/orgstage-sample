@@ -174,7 +174,10 @@ def test_the_program_listens_on_port_8080_of_this_machine(monkeypatch):
     assert started == [(("127.0.0.1", 8080), app.Handler), "serving"]
 
 
-@pytest.mark.parametrize("path", ["//", "///"], ids=["criterion-4-two-slashes", "criterion-4-three-slashes"])
+@pytest.mark.parametrize(
+    "path", ["//", "///", "////"],
+    ids=["criterion-4-two-slashes", "criterion-4-three-slashes", "criterion-4-four-slashes"],
+)
 def test_paths_of_slashes_only_keep_the_greeting(port, path):
     assert get(port, path) == (200, "application/json", {"message": "hello from the sample service"})
 
