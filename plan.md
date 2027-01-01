@@ -181,3 +181,7 @@ None - no design source specifies a different product.
 - `/workspace/repo/service/app.py:8-23` - existing exact-path routing and JSON responses; the standard-library handler already provides the HTTP server and JSON response mechanism.
 - `/workspace/repo/tests/test_app.py:52-57` - existing route checks.
 - `/workspace/repo/scripts/service.py:20-28,76-84` - existing smoke checks only the root path, not `/healthz`.
+
+## Fix task evidence
+
+T3 guards criterion 5 without changing the service. Python's `BaseHTTPRequestHandler.handle_one_request` passes `Unsupported method ('POST')` to `send_error` when no `do_POST` exists. The Python 3.12.3 standard-library `send_error` formats the complete HTML using `error_message_format` and the 501 explanation `Server does not support this operation`. The test must fix the full pre-change body independently of the handler, not reconstruct the expected body from its current template.
