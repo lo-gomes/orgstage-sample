@@ -1,13 +1,13 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 # estimate: the whole ticket, every session of every role from the first to the last, not only this plan's tasks; your order holds the measured figures
 estimate:
-  expected: {tokens: 2530000, usd: 0, hours: 5.1, sessions: 29}
-  at_most: {tokens: 4000000, usd: 0, hours: 8.1, sessions: 45}
+  expected: {tokens: 2850000, usd: 0, hours: 5.7, sessions: 33}
+  at_most: {tokens: 4230000, usd: 0, hours: 8.5, sessions: 49}
   depends_on: >-
-    Used so far: 1,483,819 tokens in 17 sessions, about 87,000 for each. The order counts 26 sessions and about
-    2,269,000 tokens for the least, with nothing refused; six of the sessions to come are for the one hard task and
-    three for the finished feature. Expected adds three sessions for refused rounds, the most adds nineteen. The hours
-    count 7.25 seconds for 1,000 tokens as if every token were written, so they are on the high side for writing and
+    Used so far: 1,638,853 tokens in 19 sessions, about 86,000 for each. The least, with nothing refused, is 30 sessions
+    and about 2,588,000 tokens: this planning and its review, six for the one hard task and three for the finished
+    feature. The order says 28 because it counts four for the task. Expected adds three sessions for refused rounds,
+    the most adds nineteen. The hours count 7.25 seconds for 1,000 tokens as if every token were written, so they are on the high side for writing and
     leave room for the checks (one run of the tests takes about a minute, most of it waiting); waiting for the operator
     is not in them. usd is 0 because the order gives no price, not because it costs nothing.
 decisions: []              # lasting decisions proposed, kept in the ledger: {decision, reason, supersedes}; the kernel gives the id
@@ -147,7 +147,8 @@ tasks:
       - behaviour: >-
           A body that is not complete in time gets the 400 of criterion 6, no sooner than 10 and no later than 15 seconds
           after the headers were sent. The service counts 10 seconds from the start of do_POST; the operator calls that
-          exact enough (AD-903), so no test asks for more than these bounds. Six clients, which can wait at the same time:
+          exact enough (AD-903), and they need an accuracy of one second, no more (AD-905), so no test asks for more than
+          these bounds or sends the last byte of a body within a second of the limit. Six clients, which can wait at the same time:
           (1) half a body at once and then nothing; (2) {"a": 1} with one byte every 2 seconds; (3) Content-Length 100
           with {"a": 1} and then nothing; (4) no byte of the body for 8 seconds, then half a body, then nothing; (5) not
           one byte of the body; (6) the request line, 6 seconds later the rest of the headers and half a body, then
