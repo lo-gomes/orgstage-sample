@@ -13,7 +13,7 @@ no_code: {}
 tasks:
   - key: T1
     kind: change
-    title: "Answer GET /healthz with 200 and the fixed status, and leave every other answer as it is"
+    title: "Add GET /healthz and leave every other answer as it is"
     slice: S1
     criteria: [1, 2, 3, 4, 5, 6, 7]
     points: []
@@ -116,9 +116,7 @@ tasks:
         test: test_the_readme_lists_healthz
     hard: false
     hard_kinds: []
-    hard_reason: >-
-      Not hard: one branch that compares the path with a constant, and one fixed answer. It adds no process, no shared
-      state, no login and no date arithmetic, and nothing the client sends reaches the answer.
+    hard_reason: "One branch that compares the path with a constant, and one fixed answer; no process, shared state, login or date arithmetic is added."
     live_command: |-
       make run-background && test "$(curl -sS -w ' %{http_code}' http://127.0.0.1:8080/healthz)" = '{"status": "ok"} 200'
     expected_lines: 110
