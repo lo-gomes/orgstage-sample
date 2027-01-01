@@ -1,15 +1,16 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 # estimate: the whole ticket, every session of every role from the first to the last, not only this plan's tasks; your order holds the measured figures
 estimate:
-  expected: {tokens: 3010000, usd: 0, hours: 6.1, sessions: 35}
-  at_most: {tokens: 4230000, usd: 0, hours: 8.5, sessions: 49}
+  expected: {tokens: 5390000, usd: 0, hours: 10.9, sessions: 50}
+  at_most: {tokens: 6900000, usd: 0, hours: 13.9, sessions: 64}
   depends_on: >-
-    Used so far: 1,803,883 tokens in 21 sessions, about 86,000 for each. The least, with nothing refused, is 32 sessions
-    and about 2,749,000 tokens: this planning and its review, six for the one hard task and three for the finished
-    feature. The order says 30 because it counts four for the task. Expected adds three sessions for refused rounds,
-    the most adds seventeen. The hours count 7.25 seconds for 1,000 tokens as if every token were written, so they are on the high side for writing and
-    leave room for the checks (one run of the tests takes about a minute, most of it waiting); waiting for the operator
-    is not in them. usd is 0 because the order gives no price, not because it costs nothing.
+    These are the figures the operator accepted in AD-909. Used so far: 3,999,530 tokens in 37 sessions, about 108,000
+    for each. The least, with nothing refused, is 48 sessions and about 5,189,000 tokens: this planning and its review,
+    six for the one hard task and three for the finished feature. The order says 46 because it counts four for the task.
+    Expected adds two sessions for refused rounds, the most adds sixteen. The hours count 7.25 seconds for 1,000 tokens
+    as if every token were written, so they are on the high side for writing and leave room for the checks (one run of
+    the tests takes about 80 seconds, most of it waiting); waiting for the operator is not in them. usd is 0 because the
+    order gives no price, not because it costs nothing.
 decisions: []              # lasting decisions proposed, kept in the ledger: {decision, reason, supersedes}; the kernel gives the id
 no_code: {}                # criterion number: reason why no fault can be planted for it. The plan reviewer judges each.
 tasks:
@@ -21,7 +22,7 @@ tasks:
     points: []             # fix tasks: {finding, words, no_test: reason or null}; every finding of the round is in one task
     depends_on: []
     files: [service/app.py, README.md]
-    test_files: [tests/test_app.py]
+    test_files: [tests/test_app.py, tests/test_bare_cr_in_a_field.py, tests/test_hidden_headers.py]
     new_packages: []
     stubs: []
     interfaces: { takes: [], gives: [] }      # exact names and signatures shared with other tasks
@@ -80,6 +81,32 @@ tasks:
         fails_without: "501 today; int() or isdigit() takes some of these values or raises, and the connection ends without an answer; int() also raises for 5000 zeros and a 2, and a build that takes this error for 'too long' or 'not usable', or that counts digits, answers 413 or 411 instead of 200; a build that looks at the value of Transfer-Encoding instead of its presence takes an empty field for none and answers 200."
         places: ["service/app.py: judging the length"]
         test: test_echo_needs_a_usable_length
+      - behaviour: >-
+          A CR without LF ends no header field, it is part of the value it stands in. So these get 411, each with the body
+          {} behind the headers: "Content-Length: 2", a CR and ":y"; the same with "X: y", and with "From y", behind the
+          CR; and "X: a", a CR and "Content-Length: 2", which is one field X and no length. In tests/test_bare_cr_in_a_field.py.
+        kind: new
+        replaces: []
+        fails_without: "501 today; Python's header parser ends a field at such a CR, so a build that trusts it reads the length 2 and answers 200."
+        places: ["service/app.py: Handler, how the header lines reach the parser", "service/app.py: judging the length"]
+        test: test_a_length_with_a_bare_cr_is_not_usable
+      - behaviour: >-
+          "User-Agent: a", a CR and "b", followed by a line of its own "Content-Length: 2", gets 200 with the body {}: the
+          CR spoils only the field it stands in. In tests/test_bare_cr_in_a_field.py.
+        kind: new
+        replaces: []
+        fails_without: "501 today; the header parser takes the b behind the CR for a broken line and hides the length, which gives 411."
+        places: ["service/app.py: Handler, how the header lines reach the parser"]
+        test: test_a_bare_cr_in_another_field_leaves_the_length_usable
+      - behaviour: >-
+          A field behind a line that ends in two CRs and an LF is not overlooked: "Content-Length: 2", then "X: a" with that
+          ending, then "Transfer-Encoding: chunked" or a second Content-Length, gets 411; the same with
+          "Content-Type: message/rfc822" among the headers. In tests/test_hidden_headers.py.
+        kind: new
+        replaces: []
+        fails_without: "501 today; the header parser takes the second CR for the end of the headers and notes no defect, so a build that asks only headers.defects answers 200."
+        places: ["service/app.py: Handler, how the header lines reach the parser", "service/app.py: judging the length"]
+        test: test_a_field_behind_a_bare_cr_is_not_overlooked
       - behaviour: >-
           A usable Content-Length above 4096 gets 413, application/json, {"error": "too long"}, within 5 seconds although
           the client sent not one byte of the body: 4097, 5000 times the digit 9, and 4097 behind twenty and
@@ -233,4 +260,4 @@ tasks:
       time. The limit has to hold for the whole body, and nothing of it may reach an error answer or the log.
     live_command: >-
       make run-background && ( curl -sS --fail -i --data-binary '{"a": 1, "b": [true, null, "é"]}' http://127.0.0.1:8080/echo; code=$?; make stop && exit $code )
-    expected_lines: 385
+    expected_lines: 785
