@@ -1,15 +1,15 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 # estimate: the whole ticket, every session of every role from the first to the last, not only this plan's tasks; your order holds the measured figures
 estimate:
-  expected: {tokens: 1820000, usd: 0, hours: 3.7, sessions: 21}
-  at_most: {tokens: 3200000, usd: 0, hours: 6.5, sessions: 37}
+  expected: {tokens: 2200000, usd: 0, hours: 4.5, sessions: 24}
+  at_most: {tokens: 3700000, usd: 0, hours: 7.5, sessions: 40}
   depends_on: >-
-    Used so far: 781,562 tokens in 9 sessions, about 87,000 for each. Still to come are this planning, its review, six
-    sessions for the one hard task and three for the finished feature; the order counts 18 sessions and about 1,563,000
-    tokens for the least. Expected adds three sessions for refused rounds, the most adds nineteen. The hours count 7.25
-    seconds for 1,000 tokens as if every token were written, so they are on the high side for writing and leave room for
-    the checks (one run of the tests takes about 40 seconds); waiting for the operator is not in them. usd is 0 because
-    the order gives no price, not because it costs nothing.
+    Used so far: 1,096,539 tokens in 12 sessions, about 91,000 for each. The order counts 21 sessions and about
+    1,919,000 tokens for the least, with nothing refused; six of the sessions to come are for the one hard task and
+    three for the finished feature. Expected adds three sessions for refused rounds, the most adds nineteen. The hours
+    count 7.25 seconds for 1,000 tokens as if every token were written, so they are on the high side for writing and
+    leave room for the checks (one run of the tests takes about a minute, most of it waiting); waiting for the operator
+    is not in them. usd is 0 because the order gives no price, not because it costs nothing.
 decisions: []              # lasting decisions proposed, kept in the ledger: {decision, reason, supersedes}; the kernel gives the id
 no_code: {}                # criterion number: reason why no fault can be planted for it. The plan reviewer judges each.
 tasks:
@@ -71,16 +71,18 @@ tasks:
           Without a usable Content-Length the answer is 411, application/json, {"error": "a length is needed"}, and it
           comes although no body was sent. All examples of criterion 4, and: the byte A0 before the digit; a line
           "Transfer-Encoding : chunked" (space before the colon) after "Content-Length: 2"; Transfer-Encoding together
-          with Content-Length 5000. "0002" with the body {} gets 200.
+          with Content-Length 5000. A length is its value, however it is written: with the body {}, "0002", a 2 behind
+          5000 zeros, and a 2 with spaces and tabs around it each get 200; 5000 zeros alone are length 0 and get the 400
+          of criterion 6.
         kind: new
         replaces: []
-        fails_without: "501 today; int() or isdigit() takes some of these values or raises, and the connection ends without an answer."
+        fails_without: "501 today; int() or isdigit() takes some of these values or raises, and the connection ends without an answer; int() also raises for 5000 zeros and a 2, and a build that takes this error for 'too long' or 'not usable', or that counts digits, answers 413 or 411 instead of 200."
         places: ["service/app.py: judging the length"]
         test: test_echo_needs_a_usable_length
       - behaviour: >-
           A usable Content-Length above 4096 gets 413, application/json, {"error": "too long"}, within 5 seconds although
-          the client sent not one byte of the body: 4097, 5000 times the digit 9, and 4097 behind twenty zeros. 4096
-          does not get 413. The body also stays unread when it arrives together with the headers: on a
+          the client sent not one byte of the body: 4097, 5000 times the digit 9, and 4097 behind twenty and
+          behind 5000 zeros. 4096 does not get 413. The body also stays unread when it arrives together with the headers: on a
           socket.socketpair() the client side sends the headers with Content-Length 4097 and all 4097 bytes in one
           sendall, then app.Handler(server_side, ("127.0.0.1", 0), None) runs to its end (it does not close server_side);
           the client side has the 413, and all 4097 bytes can still be received from server_side.
@@ -91,10 +93,11 @@ tasks:
         test: test_echo_refuses_a_long_body_without_reading_it
       - behaviour: >-
           A complete body that is not exactly one JSON object in UTF-8 gets 400, application/json,
-          {"error": "a JSON object is needed"}. All examples of criterion 6.
+          {"error": "a JSON object is needed"}. All examples of criterion 6, and the bytes ED A0 80 (a surrogate written
+          out, not valid UTF-8) inside a string.
         kind: new
         replaces: []
-        fails_without: "501 today; json.loads on the raw bytes takes NaN, UTF-16 and a byte order mark."
+        fails_without: "501 today; json.loads on the raw bytes takes NaN, UTF-16, a byte order mark and ED A0 80."
         places: ["service/app.py: checking the body"]
         test: test_echo_refuses_what_is_not_a_json_object
       - behaviour: >-
@@ -142,12 +145,15 @@ tasks:
         test: test_waiting_clients_do_not_hold_up_others
       - behaviour: >-
           A body that is not complete 10 seconds after the end of the headers gets the 400 of criterion 6, no sooner than
-          10 and no later than 15 seconds after the headers were sent: half a body and then nothing; {"a": 1} with one
-          byte every 2 seconds; Content-Length 100 with {"a": 1} and then nothing. The three clients can wait at the same
-          time.
+          10 and no later than 15 seconds after the headers were sent. Six clients, which can wait at the same time:
+          (1) half a body at once and then nothing; (2) {"a": 1} with one byte every 2 seconds; (3) Content-Length 100
+          with {"a": 1} and then nothing; (4) no byte of the body for 8 seconds, then half a body, then nothing; (5) not
+          one byte of the body; (6) the request line, 6 seconds later the rest of the headers and half a body, then
+          nothing. The test takes the time just before it sends the last bytes of the headers, so that 10 seconds are
+          never measured too short, and gives up on an answer after about 20 seconds.
         kind: new
         replaces: []
-        fails_without: "501 today; without a limit the client waits for ever, with a limit for each read, or one read() of a buffered stream for the whole body, the dripping client gets 200."
+        fails_without: "501 today; without a limit the client waits for ever, with a limit for each read, or one read() of a buffered stream for the whole body, the dripping client gets 200; with a limit that starts at the first byte of the body, client 4 gets its 400 after 18 seconds and client 5 never; with one that starts at the connection or the request line, client 6 gets it after 4."
         places: ["service/app.py: reading the body"]
         test: test_echo_stops_waiting_after_ten_seconds
       - behaviour: >-
@@ -209,7 +215,7 @@ tasks:
     review_focus:       # up to five {risk, test}; goes to the test author only
       - risk: "http.server's default buffer takes the body out of the socket with the headers, before the length is judged"
         test: test_echo_refuses_a_long_body_without_reading_it
-      - risk: "the 10 seconds count for each read or each piece, so a client that drips bytes is not stopped in time"
+      - risk: "the 10 seconds count for each read or each piece, or start at the first byte of the body instead of the end of the headers"
         test: test_echo_stops_waiting_after_ten_seconds
       - risk: "the answer is written anew from parsed values, so numbers are rounded and repeated keys are lost"
         test: test_echo_keeps_every_key_and_value
@@ -224,4 +230,4 @@ tasks:
       time. The limit has to hold for the whole body, and nothing of it may reach an error answer or the log.
     live_command: >-
       make run-background && curl -sS --fail -i --data-binary '{"a": 1, "b": [true, null, "é"]}' http://127.0.0.1:8080/echo && make stop
-    expected_lines: 370
+    expected_lines: 385

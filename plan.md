@@ -18,7 +18,7 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
-| a body stops the service from answering others | Each connection has its own thread (`ThreadingHTTPServer`, as today). One deadline for the whole body, 10 seconds after the headers, ends the wait of that thread: every read is a single `recv` that may wait only for the time left, so no read outlasts the deadline. The end of the connection or a reset ends the wait at once. Every way a body can be refused by the parser is caught and becomes the 400. | 10, 11, 12, 13 |
+| a body stops the service from answering others | Each connection has its own thread (`ThreadingHTTPServer`, as today). One deadline for the whole body, 10 seconds after the end of the headers and set before the first read, ends the wait of that thread: every read is a single `recv` that may wait only for the time left, so no read outlasts the deadline. The end of the connection or a reset ends the wait at once. Every way a body can be refused by the parser is caught and becomes the 400. | 10, 11, 12, 13 |
 | anything from a body appears in an error answer | The three errors are fixed texts chosen by status alone; no code path hands the body or an exception's text to an answer. Only the 200 branch gets the body. | 9 |
 | a 200 answer carries a key or value that differs from what was sent | The 200 answer is the received bytes themselves. The parser only says yes or no, and its result is thrown away, so nothing can be rounded, merged or re-encoded. A body that is not complete never reaches the parser. | 2, 7 |
 | a body announced as longer than 4096 bytes is read | The service reads without a buffer (`Handler.rbufsize = 0`): `http.server` takes request line and headers from the socket and stops after the empty line, so no byte of a body has left the operating system when the length is judged. The 413 and the 411 branch contain no read. | 5 |
@@ -33,7 +33,9 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 | --- | --- | --- |
 | Python's `json.loads` takes more than JSON in UTF-8: `NaN`, `-Infinity`, UTF-16 bytes, and UTF-8 bytes with a byte order mark | sandbox | 2027-01-01, Python 3.12.3, each one parsed without an error |
 | `json.loads` followed by `json.dumps` changes values: `1e400` becomes `Infinity`, `0.12345678901234567890123` becomes `0.12345678901234568`, `{"a": 1, "a": 2}` becomes `{"a": 2}` | sandbox | 2027-01-01, Python 3.12.3; the last one also in https://docs.python.org/3.12/library/json.html: "it ignores all but the last name-value pair for a given name" |
-| Python's `int()` takes `+5` and `1_0`, and raises an error for 5000 digits and for `²`, although `"²".isdigit()` is true | sandbox | 2027-01-01, Python 3.12.3 |
+| Python's `int()` takes `+5` and `1_0`, and raises an error for `²`, although `"²".isdigit()` is true, and for more than 4300 digits, leading zeros included: 5000 zeros and a 2 raise it too | sandbox | 2027-01-01, Python 3.12.3. Prototype: a build that took this error for "too long" gave that length 413; with the zeros dropped first it got 200 |
+| the header parser drops spaces and tabs before a value and keeps those behind it | sandbox | 2027-01-01, Python 3.12.3, prototype: `Content-Length:  2` with a space and a tab behind it got 411 until they were stripped, then 200 |
+| a deadline taken when `do_POST` begins counts from the end of the headers | sandbox | 2027-01-01, prototype, 400 after 10.0 seconds for each of: first piece after 8 seconds, no piece at all, headers that ended 6 seconds after the request line. A limit started at the first piece gave 18.0 seconds and no answer within 25; one started at the request line or the connection gave 4.0 |
 | `http.server` closes the connection after each answer as long as it speaks HTTP/1.0, which the service does today | sandbox | 2027-01-01, `GET` and `POST` to the service of the repository, each connection ended after the answer |
 | when the service answers without reading the body, a client that has sent up to 100,000 body bytes still gets the answer; one that is still sending 5,000,000 bytes gets a broken pipe | sandbox | 2027-01-01, throwaway handler on loopback, 20 tries for each size: 0 answers lost, and 20 of 20 |
 | a time limit set on a Python socket counts for each read anew, not for the whole body | sandbox | 2027-01-01, Python 3.12.3, throwaway handler with a limit of 2 seconds: 8 bytes sent one per second still got 200 after 7 seconds; with one limit for the whole body the same client got 400 after 2 seconds |
@@ -71,8 +73,8 @@ It reuses the service's `Handler`, its `answer` and the standard library's JSON 
 
 1. a `POST` -> `http.server` (exists) - reads and parses request line and headers up to the empty line and nothing behind it (`Handler.rbufsize = 0`, new), calls `Handler.do_POST`
 2. `Handler.do_POST` (new) - target as sent is not `/echo`: today's 501; otherwise it goes on
-3. `Handler` (exists) - judges the length from the headers alone: none usable -> 411, above 4096 -> 413
-4. `Handler` (exists) - reads exactly the announced number of bytes, one `recv` at a time, each with the time that is left of one deadline 10 seconds after the headers; ended or late -> 400
+3. `Handler` (exists) - sets the deadline, then judges the length from the headers alone: none usable -> 411, above 4096 -> 413; leading zeros are dropped and more than four digits left are above 4096, so no long text is turned into a number
+4. `Handler` (exists) - reads exactly the announced number of bytes, one `recv` at a time, each with the time that is left until the deadline, 10 seconds after the end of the headers; ended or late -> 400
 5. `json` (exists) - says whether the bytes are one JSON object in UTF-8; if not -> 400
 6. out: 200 with the very bytes that came in; `http.server` closes the connection after this and every other answer
 
@@ -141,7 +143,7 @@ None - no command is added or changed; `make run-background`, `make smoke` and `
 | --- | --- | --- |
 | what a 200 answer holds | the bytes of the request's body, unchanged, white space included | Parse and write anew: loses repeated keys, long decimals and `1e400`. Parse into pairs and `Decimal` and write with an encoder of our own: meets the criteria, but it is code we would have to get right, for the same result. |
 | how a body stays unread until its length is judged | `rbufsize = 0` in `Handler`, for all requests; the body is then read from `self.rfile`, which is the raw socket stream | Keep the buffer: it takes the start of every body before `do_POST` runs. Choose the reader after the request line, buffered for all but `POST /echo`: it works and spares other requests the reading byte by byte, but our own code would have to judge the request line before `http.server` parses it, and large headers sent to `/echo` would cost the same. Look ahead with `MSG_PEEK`: fewer calls, but it copies the body into the service and needs a reader of our own. |
-| how the wait for a body ends | one deadline on the monotonic clock; in a loop, the socket's limit is set to what is left, then one unbuffered read, a single `recv`, takes what is there; afterwards the limit goes back to what it was | One `read` of a buffered reader for the whole body: the limit starts again with each piece. `Handler.timeout = 10`: counts anew for each read and would also limit the headers and every `GET`. A timer thread for each request that closes the socket: a second thread for each waiting client, and a race with the answer. |
+| how the wait for a body ends | one deadline on the monotonic clock, set when `do_POST` begins and so at the end of the headers, whenever the first piece comes; in a loop, the socket's limit is set to what is left, then one unbuffered read, a single `recv`, takes what is there; afterwards the limit goes back to what it was | One `read` of a buffered reader for the whole body: the limit starts again with each piece. `Handler.timeout = 10`: counts anew for each read and would also limit the headers and every `GET`. A timer thread for each request that closes the socket: a second thread for each waiting client, and a race with the answer. |
 
 - Nothing else in this change is hard to reverse. Names and the split into functions are the builder's.
 
@@ -223,11 +225,16 @@ None - no command is added or changed; `make run-background`, `make smoke` and `
 | the last byte arrives just before the deadline | 200 or the 400 of criterion 12, never anything else; the answer itself is sent without the rest of that limit |
 | many clients wait at once | criteria 11 and 12; each has its own thread and its own deadline, they share nothing |
 | a client drips bytes | criterion 12: the 400 after 10 seconds, counted once |
+| a client sends the first piece late, or none at all | criterion 12: the 400 after 10 seconds, counted from the end of the headers and not from the first piece |
+| a client takes long to send its headers | that time does not count: the body still has its 10 seconds |
 | a body of 4097 bytes or more arrives together with the headers | criterion 5: 413, and all of it is still unread in the socket when the handler is done |
 | a client resets while the service waits | criterion 13: no answer, the thread ends, nothing from the body in the log |
 | a client leaves while an answer is being sent | as for `GET` today: a traceback without any of the body may reach the log, the service goes on |
 | the service is stopped while clients wait | as today: waiting threads do not hold it up, the connections end |
-| length 0; 4096; 4097; 5000 digits; leading zeros | 400; read; 413; 413; the zeros do not count (criteria 4 to 6) |
+| length 0; 4096; 4097; 5000 times the digit 9 | 400; read; 413; 413 (criteria 4 to 6) |
+| a length behind leading zeros, 5000 of them too | the zeros do not count: with 2 behind them the two bytes are read, with 4097 behind them 413, with nothing behind them it is 0 and gets 400 |
+| spaces or tabs around the length | they do not count (criterion 4) |
+| the bytes ED A0 80, a surrogate written out, in a string | 400: strict UTF-8 does not have them; the escape `\ud800` gets 200 |
 | a header line longer than 65,536 bytes, or more than 100 headers | as today: 431 from `http.server`, before the service's own code runs |
 | megabytes of headers within those limits | answered as today, with more processor time than today (see External behavior); others are still answered meanwhile |
 | `POST /echo` without a protocol version, or with an unknown one | as today: the error of `http.server`, before the service's own code runs |
