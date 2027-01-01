@@ -6,9 +6,9 @@
 ## Problem
 <!-- [P1] What is true today, who pays, what it costs. Then: what is different when this ships. No solution. -->
 
-Today a caller checking `/healthz` receives 404 instead of an affirmative response; service consumers cannot use that path to check that the service responds. The request gives no further evidence of cost.
+The service already returns the requested health response, but the README says every GET path other than `/` and `/healthz` returns 404. Readers are misinformed about slash-only paths, which also return the greeting. The request gives no further evidence of cost.
 
-After this change a caller can obtain the requested affirmative response without changing existing endpoint behavior.
+After this change readers can see that slash-only addresses also return the greeting, without changing the service.
 
 ## Must never
 <!-- [P1] harm and criterion · [P3] only the column Mechanism; until then it holds `P3` -->
@@ -105,6 +105,12 @@ None - no command interface is added or changed.
    - `GET //` and `GET ///` → 200, `application/json` and the greeting of criterion 3, as before the change (criterion 5); `GET //healthz` → 404.
 5. The service SHALL preserve the existing behavior of all other HTTP methods and paths.
 
+### S2: A reader sees the slash-only exception (P1)
+
+**Acceptance Criteria**
+
+6. WHEN a reader consults the sentence in `README.md` about GET requests to other addresses THEN the README SHALL state that an address made only of slashes also returns the greeting in criterion 3.
+
 ## Edge cases
 <!-- [P3] added. Time and dates, races, errors, a process that ends or hangs, sizes, malformed input, a second run. No open row. -->
 
@@ -148,6 +154,8 @@ None - no command interface is added or changed.
 | Excluded | Why |
 | --- | --- |
 | Dependency readiness checks or expanded health details | The request specifies only the fixed response. |
+| Addresses containing a semicolon and tests for them | The operator says no caller uses them and nothing has to be tested for them; criterion 4 is not a requirement to change or test their behavior. |
+| Changes to the service or its existing tests | The operator says everything else stays as built and only the README sentence needs correction. |
 
 ## Assumptions
 <!-- [P1] `y` only with a quoted answer behind it. `n`: also named under Open questions; the operator sees it with the package. -->
@@ -167,6 +175,10 @@ None - the request and existing service settle the specified behavior.
 - AD-905 `GET //` answers 200 with the greeting and is not tested: "The deviation is accepted as it is described, and needs no further decision." - criteria 4, 5; AD-908 replaces the part that no test fixes this result.
 - AD-908 criterion 4 gets an exception for a path of two or more slashes only, and a test fixes `GET //` at 200: "Change the spec that way." - criteria 4, 5.
 - AD-909 who enters the approved wording, which criterion 4 still lacked: "The writer of the spec enters the approved wording of criterion 4 into plan.md first. Plan the fix after that." - criterion 4.
+- AD-910 question-check handling of an exact behavior label: "The question check of the kernel skips text that repeats a behaviour or a label of the order word for word, and the review is then submitted again unchanged." - process decision; no product criterion.
+- AD-911 submission of the exact label: "The check now accepts the label as it stands in the order. Submit the review with the labels word for word." - process decision; no product criterion.
+- AD-913 work so far: "No test for addresses with a semicolon is needed: nobody asked for them and no caller uses them. Correct only the sentence in the README, if it is wrong, and take the feature as it is." - criterion 6 and Out of scope.
+- Operator, 2027-01-01: "The sentence in README.md about all other addresses must say that an address made of slashes only gets the greeting too. Addresses with a semicolon are out of scope: no caller uses them, and nothing has to be tested for them. Everything else stays as it is built." - criterion 6 and Out of scope.
 
 ## Differences from the source
 <!-- [P1] or `None - the product matches the source` -->
@@ -176,7 +188,8 @@ None - no design source specifies a different product.
 ## Sources
 <!-- [P1] -->
 
-- `/workspace/ORDER.md:43-69,125-131` - binding request, the operator's answers AD-901 to AD-909, and the approved wording of criterion 4.
+- `/workspace/ORDER.md:43-88,144-146` - binding request, operator answers, approved wording of criterion 4, and latest README-only scope.
+- `/workspace/repo/README.md:5-9` - current route table incorrectly describes slash-only addresses as other paths returning 404.
 - Raw requests on 2026-12-31, Python 3.12.3, to `service/app.py` as shipped and to a copy without the `/healthz` branch: both answered `GET //` and `GET ///` with 200 and the greeting, and `GET //healthz` with 404.
 - `/workspace/repo/service/app.py:8-23` - existing exact-path routing and JSON responses; the standard-library handler already provides the HTTP server and JSON response mechanism.
 - `/workspace/repo/tests/test_app.py:52-57` - existing route checks.
