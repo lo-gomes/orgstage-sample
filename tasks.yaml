@@ -1,16 +1,15 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 # estimate: the whole ticket, every session of every role from the first to the last, not only this plan's tasks; your order holds the measured figures
 estimate:
-  expected: {tokens: 1720000, usd: 0, hours: 3.5, sessions: 20}
-  at_most: {tokens: 3000000, usd: 0, hours: 6, sessions: 35}
+  expected: {tokens: 1820000, usd: 0, hours: 3.7, sessions: 21}
+  at_most: {tokens: 3200000, usd: 0, hours: 6.5, sessions: 37}
   depends_on: >-
-    Used so far: 514,984 tokens in 6 sessions. The order's own figures give about 86,000 tokens for each session still
-    to come. One hard task needs 11 more sessions if nothing is refused (this plan, its review, six for the task, three
-    for the finished feature), which makes 17 sessions and about 1,460,000 tokens. Expected adds three sessions for
-    refused rounds, the most adds eighteen. The hours count 7.25 seconds for 1,000 tokens as if every token were
-    written, so they are on the high side for writing and leave room for the checks (one run of the tests takes about
-    40 seconds); waiting for the operator is not in them. usd is 0 because the order gives no price, not because it
-    costs nothing.
+    Used so far: 781,562 tokens in 9 sessions, about 87,000 for each. Still to come are this planning, its review, six
+    sessions for the one hard task and three for the finished feature; the order counts 18 sessions and about 1,563,000
+    tokens for the least. Expected adds three sessions for refused rounds, the most adds nineteen. The hours count 7.25
+    seconds for 1,000 tokens as if every token were written, so they are on the high side for writing and leave room for
+    the checks (one run of the tests takes about 40 seconds); waiting for the operator is not in them. usd is 0 because
+    the order gives no price, not because it costs nothing.
 decisions: []              # lasting decisions proposed, kept in the ledger: {decision, reason, supersedes}; the kernel gives the id
 no_code: {}                # criterion number: reason why no fault can be planted for it. The plan reviewer judges each.
 tasks:
@@ -47,9 +46,14 @@ tasks:
         test: test_echo_answers_with_the_object_it_was_sent
       - behaviour: >-
           The object in the 200 answer equals the one sent at every depth, as criterion 2 says: numbers as exact
-          decimals, repeated keys with every pair in order, lone surrogates, non-ASCII text. The test reads the answer
-          with Decimal for numbers and a list of pairs for objects, and it must also accept an answer with other white
-          space or escapes.
+          decimals, 1e100000000000000000000 too, repeated keys with every pair in order, lone surrogates, non-ASCII text.
+          The test reads what was sent and what came back into a form that keeps what criterion 2 compares and nothing
+          else: an object becomes a mapping from each key to the list of its values in order, an array a list, and a
+          number a tagged tuple of sign, digits without outer zeros, and exponent, made from its text with integers
+          (json.loads with object_pairs_hook, parse_int and parse_float; not Decimal, which cannot hold that exponent).
+          The test first shows that this reading tells {} from [], true from 1, 1 from "1", {"a": 1} from {"a": [1]}, and
+          two values of one key from the same two swapped, and that it takes as equal: 1e2 and 100, other white space,
+          other escapes, and {"a":1,"b":2,"a":3} and {"b":2,"a":1,"a":3}.
         kind: new
         replaces: []
         fails_without: "501 today; an answer made by json.loads and json.dumps rounds, drops pairs or says Infinity."
@@ -76,11 +80,14 @@ tasks:
       - behaviour: >-
           A usable Content-Length above 4096 gets 413, application/json, {"error": "too long"}, within 5 seconds although
           the client sent not one byte of the body: 4097, 5000 times the digit 9, and 4097 behind twenty zeros. 4096
-          does not get 413.
+          does not get 413. The body also stays unread when it arrives together with the headers: on a
+          socket.socketpair() the client side sends the headers with Content-Length 4097 and all 4097 bytes in one
+          sendall, then app.Handler(server_side, ("127.0.0.1", 0), None) runs to its end (it does not close server_side);
+          the client side has the 413, and all 4097 bytes can still be received from server_side.
         kind: new
         replaces: []
-        fails_without: "501 today; a service that reads first keeps the client waiting; int() raises for 5000 digits."
-        places: ["service/app.py: judging the length, before any read"]
+        fails_without: "501 today; a service that reads first keeps the client waiting; int() raises for 5000 digits; the default buffer of http.server takes the body out of the socket together with the headers."
+        places: ["service/app.py: Handler, how request line and headers are read", "service/app.py: judging the length, before any read"]
         test: test_echo_refuses_a_long_body_without_reading_it
       - behaviour: >-
           A complete body that is not exactly one JSON object in UTF-8 gets 400, application/json,
@@ -140,7 +147,7 @@ tasks:
           time.
         kind: new
         replaces: []
-        fails_without: "501 today; without a limit the client waits for ever, with a limit for each read the dripping client gets 200."
+        fails_without: "501 today; without a limit the client waits for ever, with a limit for each read, or one read() of a buffered stream for the whole body, the dripping client gets 200."
         places: ["service/app.py: reading the body"]
         test: test_echo_stops_waiting_after_ten_seconds
       - behaviour: >-
@@ -154,7 +161,8 @@ tasks:
       - behaviour: >-
           When a client has sent half a body and then closes the connection, or resets it (SO_LINGER with 0 seconds), the
           thread that waited for it has ended within 5 seconds and GET / gets 200. The test first sees that thread
-          waiting. A reset leaves no traceback in the log.
+          waiting. A reset while the service waits leaves no traceback in the log. After a close there may be one, because
+          the answer can fail; that is allowed.
         kind: new
         replaces: []
         fails_without: "No thread ever waits today; a service that reads again and again after the end never leaves the loop."
@@ -163,7 +171,8 @@ tasks:
       - behaviour: >-
           POST to anything but exactly /echo gets today's answer byte for byte, apart from Date: 501,
           text/html;charset=utf-8, status text and page with Unsupported method ('POST'). Targets: /, /nothing, /echo/,
-          /echo?a=1, //echo, http://x/echo, each with and without a Content-Length and body. One way that passes today:
+          /echo?a=1, //echo, http://x/echo, each with and without a Content-Length and body, and /nothing also with a body
+          of 5000 bytes sent together with the headers. One way that passes today:
           compare with the answer to the unknown method BREW on the same target, with BREW replaced by POST.
         kind: guard
         replaces: []
@@ -198,14 +207,14 @@ tasks:
         places: ["service/app.py: Handler.do_POST, Handler.log_message, every error that is raised on the way"]
         test: test_the_log_holds_nothing_from_a_body
     review_focus:       # up to five {risk, test}; goes to the test author only
-      - risk: "self.path is compared: http.server has made /echo of //echo there, so today's 501 is lost"
-        test: test_other_posts_are_answered_as_before
-      - risk: "the 10 seconds are set as a limit for each read, so a client that drips bytes is never stopped"
+      - risk: "http.server's default buffer takes the body out of the socket with the headers, before the length is judged"
+        test: test_echo_refuses_a_long_body_without_reading_it
+      - risk: "the 10 seconds count for each read or each piece, so a client that drips bytes is not stopped in time"
         test: test_echo_stops_waiting_after_ten_seconds
       - risk: "the answer is written anew from parsed values, so numbers are rounded and repeated keys are lost"
         test: test_echo_keeps_every_key_and_value
-      - risk: "the length goes through int() or isdigit(): +2, 1_0 and the byte B2 pass or raise, 5000 digits raise"
-        test: test_echo_needs_a_usable_length
+      - risk: "self.path is compared: http.server has made /echo of //echo there, so today's 501 is lost"
+        test: test_other_posts_are_answered_as_before
       - risk: "an error of decoding, parsing or reading is not caught and its text lands in the log"
         test: test_the_log_holds_nothing_from_a_body
     hard: true
@@ -215,4 +224,4 @@ tasks:
       time. The limit has to hold for the whole body, and nothing of it may reach an error answer or the log.
     live_command: >-
       make run-background && curl -sS --fail -i --data-binary '{"a": 1, "b": [true, null, "é"]}' http://127.0.0.1:8080/echo && make stop
-    expected_lines: 340
+    expected_lines: 370
