@@ -98,19 +98,22 @@ def answered(client, seconds=0):
 
 
 def receive(client, wait=5):
-    """All that arrives, and whether the connection ended: an answer within `wait`, its end within 5 more seconds."""
+    """All that arrives, whether the connection ended, and when the last byte came.
+
+    An answer has to begin within `wait`, and the connection to end within 5 more seconds.
+    """
     if not answered(client, wait):
-        return b"", False
-    raw, end = b"", time.monotonic() + 5
+        return b"", False, None
+    raw, last, end = b"", None, time.monotonic() + 5
     while answered(client, max(0, end - time.monotonic())):
         try:
             piece = client.recv(65536)
         except ConnectionResetError:
-            return raw, True
+            return raw, True, last
         if not piece:
-            return raw, True
-        raw += piece
-    return raw, False
+            return raw, True, last
+        raw, last = raw + piece, time.monotonic()
+    return raw, False, last
 
 
 def parse(raw):
@@ -213,7 +216,7 @@ def test_echo_answers_with_the_object_it_was_sent(port):
         body = b'{"kept": "' + value + b'"}'
         with connect(port) as client:
             send(client, head(length(len(body)), b"Connection: " + value) + body)
-            raw, ended = receive(client)
+            raw, ended, _ = receive(client)
         assert json.loads(check_echo(raw, value)) == {"kept": value.decode()}
         assert ended, f"the connection stayed open after the 200 for Connection: {value!r}"
     # bytes behind the announced ones are never looked at, sent with the headers or with the last piece
@@ -352,7 +355,9 @@ def test_echo_needs_a_usable_length(port):
 def test_echo_refuses_a_long_body_without_reading_it(port):
     """Criterion 5."""
     for value in (b"4097", b"5000", b"10000", b"9" * 5000, b"0" * 20 + b"4097", b"0" * 5000 + b"4097"):
-        check_error(exchange(port, head(length(value))), 413, value[-20:])
+        _, whole, raw = timed(port, [(0, head(length(value)))])
+        check_error(raw, 413, value[-20:])
+        assert whole <= 5, f"{value[-20:]!r}: the whole answer took {whole:.1f} seconds"
     body = b'{"k":"' + b"y" * 4088 + b'"}'
     for value in (b"4096", b"0" * 20 + b"4096"):
         answer = exchange(port, head(length(value)) + body)
@@ -415,7 +420,7 @@ def test_echo_closes_the_connection_after_an_error(port):
     for status, request in cases:
         with connect(port) as client:
             send(client, request)
-            raw, ended = receive(client, wait=20)
+            raw, ended, _ = receive(client, wait=20)
             check_error(raw, status, request[:200])
             assert ended, f"the connection stayed open after {request[:200]!r}"
 
@@ -485,7 +490,7 @@ def test_waiting_clients_do_not_hold_up_others(port):
 
 
 def timed(port, first, later=()):
-    """The seconds from the last bytes of the headers to the answer, and the answer.
+    """The seconds from the last bytes of the headers to the first and to the last byte of the answer, and the answer.
 
     `first` and `later` are pairs of a time, counted from the connection, and bytes to send then. `first` ends the
     headers; `later` is only sent while no answer has come.
@@ -504,8 +509,9 @@ def timed(port, first, later=()):
                 break
             send(client, data)
         came = answered(client, max(0, sent + 20 - time.monotonic()))
-        took = time.monotonic() - sent
-        return took, receive(client)[0] if came else b""
+        began = time.monotonic() - sent
+        raw, _, last = receive(client) if came else (b"", False, None)
+        return began, (last or time.monotonic()) - sent, raw
 
 
 def test_echo_stops_waiting_after_ten_seconds(port):
@@ -524,9 +530,9 @@ def test_echo_stops_waiting_after_ten_seconds(port):
     with ThreadPoolExecutor(len(cases)) as pool:
         running = {name: pool.submit(timed, port, *how) for name, how in cases.items()}
     for name, result in running.items():
-        took, raw = result.result()
+        began, whole, raw = result.result()
         check_error(raw, 400, name)
-        assert 10 <= took <= 15, f"{name}: answered after {took:.1f} seconds"
+        assert 10 <= began <= whole <= 15, f"{name}: answered from {began:.1f} to {whole:.1f} seconds"
 
 
 def test_no_thread_is_left_after_ten_seconds(port):
@@ -669,4 +675,7 @@ def test_the_log_holds_nothing_from_a_body(tmp_path):
     written = log.read_bytes()
     assert any(b"POST /echo" in line and b" 200" in line for line in written.split(b"\n")), written
     assert b"q7Zx" not in written, written[-2000:]
-    assert b"0xff" not in written, written[-2000:]
+    # the byte FF as a number, as an escape, as itself, and as what it becomes when it is decoded all the same
+    for form in (b"0xff", b"\\xff", b"%ff", b"\xff", b"\\u00ff", "\u00ff".encode(), b"\\udcff", b"\\ufffd",
+                 "\ufffd".encode()):
+        assert form not in written.lower(), (form, written[-2000:])
