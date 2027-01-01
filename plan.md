@@ -15,7 +15,7 @@ After this change readers can see that slash-only addresses also return the gree
 
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
-| Existing endpoints change their responses. | One branch in `do_GET` compares the path as the caller sent it: `self.requestline.split()[1] == "/healthz"`. `self.path` is not used for it, because the standard library has already shortened `//healthz` to `/healthz` there. Root, fallback, `answer` and the dispatch of all other methods stay as they are; no other `do_*` is added. `Handler` does not set `protocol_version`, so answers stay HTTP/1.0 and the server ends the connection after each. | 3, 4, 5 |
+| Existing endpoints change their responses. | The only remaining change is to a README sentence; the service and its tests remain untouched. The existing route and its regression tests were delivered by merged tasks T1–T4. | 3, 4, 5 |
 
 ## External behavior
 <!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
@@ -41,10 +41,10 @@ No third-party system is involved. The design relies on this behavior of Python'
 <!-- [P3] numbered path with (exists)/(new) · `sequenceDiagram` or `flowchart` with the same names · `erDiagram` with a `New:` line,
      or `Data: none - <why>` · states, or `States: none - <why>` · **Changes underneath** with the row `shared code` naming every caller -->
 
-Reuse the existing standard-library HTTP server and JSON response helper. The exact-match rule runs in `Handler.do_GET`, reached by the existing HTTP tests.
+The service and tests already exist; the only remaining work is to correct the existing README route-table sentence. No request-handling rule changes.
 
 1. `service/__main__.py` (exists) calls `service/app.py` (exists) `serve`, which starts the threaded server.
-2. The server dispatches GET to `service/app.py` (exists) `Handler.do_GET`; only a path sent exactly as `/healthz` selects the fixed health body.
+2. The server dispatches GET to `service/app.py` (exists) `Handler.do_GET`; the existing exact health path selects the fixed health body.
 3. `service/app.py` (exists) `Handler.answer` sends the JSON response; existing root and fallback paths remain unchanged.
 
 ```mermaid
@@ -65,8 +65,8 @@ States: none - requests have no feature-owned or external state.
 
 | Front | What changes |
 | --- | --- |
-| shared code | `Handler.do_GET` adds one exact path, read from `self.requestline`. `grep -R -n -E '\b(answer\|do_GET\|Handler\|serve)\b' service tests scripts` (exit 0): the server in `service/app.py:28` dispatches to `Handler`; `tests/test_app.py:58` checks that handler, and the test fixture at `tests/test_app.py:25` and `service/__main__.py:4` call `serve`. `Handler.answer` remains unchanged; its existing callers are `service/app.py:11,13`. The root smoke caller is `scripts/service.py:20-28,76-84`. Criteria 1-5 cover the request behavior. |
-| readers | `README.md:5-8` lists every route and says any other path gives 404. It gets one row for `GET /healthz`. |
+| shared code | None - no service code changes. |
+| readers | `README.md:5-9` already lists the health route; its other-path sentence is corrected to include the slash-only greeting (criterion 6). |
 
 ## Surface
 <!-- [P3] HTTP routes only. A program without routes: `None - no route; see Commands` -->
@@ -88,7 +88,7 @@ None - no command interface is added or changed.
 
 | One-way door | Literal shape | Alternative rejected |
 | --- | --- | --- |
-| HTTP contract | `GET /healthz` returns 200, `application/json`, `{"status": "ok"}` | A query-normalizing router would change exact-path behavior; a new framework would replace existing dispatch and add a dependency for one fixed response; `self.path == "/healthz"` would turn `GET //healthz` from 404 into 200. |
+| Existing HTTP contract | `GET /healthz` already returns 200, `application/json`, `{"status": "ok"}`; retain the service as built. | Changing the router or adding a framework would alter or risk existing behavior and exceeds the README-only scope. Leaving the README unchanged would retain the incorrect statement. |
 
 ## Criteria
 <!-- [P1] numbered through all slices, never renumbered; a later round appends -->
@@ -118,13 +118,13 @@ None - no command interface is added or changed.
 | --- | --- |
 | Time and dates | No time-dependent decision; every reachable request follows criteria 1-5. |
 | Overlap and races | Independent requests return their specified responses; no shared feature state is added. |
-| More than one leading slash | `GET //healthz` and `GET ///healthz` stay 404 (criterion 4, AD-904). `GET //` and `GET ///` keep today's 200 with the greeting; T2 fixes this with a test (criterion 4, AD-908). |
+| More than one leading slash | `GET //healthz` and `GET ///healthz` stay 404 (criterion 4, AD-904). `GET //` and `GET ///` keep today's 200 with the greeting; merged T2 guards this (criterion 4, AD-908). |
 | Fragment or empty query in the path | `GET /healthz#x`, `GET /#x` and `GET /?` stay 404 (criterion 4). |
 | HTTP version and end of the connection | An HTTP/1.1 request without `Connection: close` still gets an HTTP/1.0 status line, and the server then closes the connection (criterion 5). |
 | Errors and refusals | Other GET paths return criterion 4; other methods keep existing behavior under criterion 5. |
 | Process ends or hangs | No new lifecycle or retry behavior; an unavailable service cannot return a health response. Existing process behavior remains unchanged. |
 | Limits and sizes | No feature-specific input or new limit; existing HTTP server limits apply before `do_GET` runs and remain unchanged; no test needed. |
-| Missing or malformed input | No input required for the exact path; malformed HTTP is refused by the existing server before `do_GET` runs, so the change cannot reach it; no test needed. |
+| Missing or malformed input | No input required for the exact path; malformed HTTP is handled by the existing server, which remains unchanged; no test needed. |
 | Unusual spacing in the request line | The server accepts tabs and repeated spaces between the words. `/healthz`, `/` and `//healthz` then answer as with single spaces. |
 | Second run or repeat | Each repeated exact GET returns the same response; no persistence or restart action is added. |
 
@@ -202,3 +202,5 @@ T3 guards criterion 5 without changing the service. Python's `BaseHTTPRequestHan
 T4 guards the legacy HEAD response without changing the service. A raw `HEAD / HTTP/1.1` request with `Connection: close` to the shipped `Handler` on Python 3.12.3 returned `HTTP/1.0 501 Unsupported method ('HEAD')`, `Content-Length: 357`, and no body. The length advertises the error representation that HEAD suppresses; it is not the length of the transmitted body.
 
 T5 corrects only the existing README route-table sentence: a GET address made only of slashes also returns the greeting in criterion 3. The existing service and tests remain unchanged; addresses containing a semicolon are out of scope. Review the sentence directly against criterion 6, without adding a test for documentation wording.
+
+T1–T4 are merged historical tasks, retained unchanged in `tasks.yaml` for traceability, not scheduled again. T5 is the only open task and does not wait for a task to be built.
