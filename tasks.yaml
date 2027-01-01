@@ -180,7 +180,8 @@ tasks:
           with {"a": 1} and then nothing; (4) no byte of the body for 8 seconds, then half a body, then nothing; (5) not
           one byte of the body; (6) the request line, 6 seconds later the rest of the headers and half a body, then
           nothing. The test takes the time just before it sends the last bytes of the headers, so that 10 seconds are
-          never measured too short, and gives up on an answer after about 20 seconds.
+          never measured too short, and gives up on an answer after about 20 seconds. It measures with time.monotonic():
+          on 2027-01-01 time.time() ran 2 percent slow in the container and showed 9.8 seconds for a right 10.0.
         kind: new
         replaces: []
         fails_without: "501 today; without a limit the client waits for ever, with a limit for each read, or one read() of a buffered stream for the whole body, the dripping client gets 200; with a limit that starts at the first byte of the body, client 4 gets its 400 after 18 seconds and client 5 never; with one that starts at the connection or the request line, client 6 gets it after 4."
