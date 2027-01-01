@@ -172,3 +172,39 @@ def test_the_program_listens_on_port_8080_of_this_machine(monkeypatch):
     monkeypatch.setattr(app, "ThreadingHTTPServer", Server)
     runpy.run_module("service", run_name="__main__")
     assert started == [(("127.0.0.1", 8080), app.Handler), "serving"]
+
+
+@pytest.mark.parametrize(
+    "path", ["//", "///", "////"],
+    ids=["criterion-4-two-slashes", "criterion-4-three-slashes", "criterion-4-four-slashes"],
+)
+def test_paths_of_slashes_only_keep_the_greeting(port, path):
+    assert get(port, path) == (200, "application/json", {"message": "hello from the sample service"})
+
+
+@pytest.mark.parametrize(
+    "method, path, code",
+    [("GET", "/", b"200"), ("GET", "/nothing", b"404"), ("POST", "/", b"501")],
+    ids=["criterion-3-root", "criterion-4-not-found", "criterion-5-post"],
+)
+def test_existing_answers_are_http_1_0_and_end_the_connection(port, method, path, code):
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+        connection.sendall(f"{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+        reply, closed = b"", False
+        try:
+            while chunk := connection.recv(4096):
+                reply += chunk
+            closed = True
+        except TimeoutError:
+            pass
+    assert reply.startswith(b"HTTP/1.0 " + code + b" ")
+    assert closed
+
+
+@pytest.mark.parametrize(
+    "path", ["/healthz#x", "/#x", "/?"], ids=lambda path: f"criterion-4-{path}"
+)
+def test_a_fragment_or_an_empty_query_is_not_cut_off(port, path):
+    status, content_type, body = send(port, f"GET {path} HTTP/1.1")
+    assert (status, content_type) == (["404"], "application/json")
+    assert json.loads(body) == {"error": "not found"}
