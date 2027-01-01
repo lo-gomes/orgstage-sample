@@ -1,13 +1,13 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 # estimate: the whole ticket, every session of every role from the first to the last, not only this plan's tasks; your order holds the measured figures
 estimate:
-  expected: {tokens: 5390000, usd: 0, hours: 10.9, sessions: 50}
+  expected: {tokens: 5620000, usd: 0, hours: 11.3, sessions: 52}
   at_most: {tokens: 6900000, usd: 0, hours: 13.9, sessions: 64}
   depends_on: >-
-    These are the figures the operator accepted in AD-909. Used so far: 3,999,530 tokens in 37 sessions, about 108,000
-    for each. The least, with nothing refused, is 48 sessions and about 5,189,000 tokens: this planning and its review,
-    six for the one hard task and three for the finished feature. The order says 46 because it counts four for the task.
-    Expected adds two sessions for refused rounds, the most adds sixteen. The hours count 7.25 seconds for 1,000 tokens
+    The most is the one the operator accepted in AD-909. Used so far: 4,214,899 tokens in 39 sessions, about 108,000
+    for each. The least, with nothing refused, is 50 sessions and about 5,404,000 tokens: this planning and its review,
+    six for the one hard task and three for the finished feature. The order says 48 because it counts four for the task.
+    Expected adds two sessions for refused rounds, the most adds fourteen. The hours count 7.25 seconds for 1,000 tokens
     as if every token were written, so they are on the high side for writing and leave room for the checks (one run of
     the tests takes about 80 seconds, most of it waiting); waiting for the operator is not in them. usd is 0 because the
     order gives no price, not because it costs nothing.
