@@ -1,13 +1,13 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 estimate:
-  expected: {tokens: 730000, usd: 18, hours: 1.5, sessions: 17}
-  at_most: {tokens: 1080000, usd: 27, hours: 2.5, sessions: 25}
+  expected: {tokens: 1120000, usd: 28, hours: 2.3, sessions: 19}
+  at_most: {tokens: 1600000, usd: 40, hours: 3.2, sessions: 27}
   depends_on: >-
-    How often a step is refused. The order counts 13 sessions and 558,964 tokens if nothing is refused, about 43,000
+    How often a step is refused. The order counts 15 sessions and 887,835 tokens if nothing more is refused, about 59,000
     tokens for each session still to come. A refused round costs about two sessions: expected are two such rounds, the
-    most leaves room for six. Hours are working time of the agents at about 7 seconds for 1,000 tokens, without the time
-    the operator takes to answer. Dollars are a rough guess at 25 dollars for a million tokens: the price could not be
-    looked up from here.
+    most leaves room for six. Hours are working time of the agents at about 7.25 seconds for 1,000 tokens, without the
+    time the operator takes to answer. Dollars are a rough guess at 25 dollars for a million tokens, because the order
+    names no price.
 decisions: []
 no_code: {}
 tasks:
@@ -42,6 +42,20 @@ tasks:
         fails_without: "Today /healthz answers 404 with {\"error\": \"not found\"}."
         places: ["Handler.do_GET in service/app.py"]
         test: test_healthz_answers_200_with_the_fixed_body
+      - behaviour: >-
+          GET /healthz gets the same complete answer also where the library would refuse the call or answer without
+          headers: the status line HTTP/1.0 200 OK, exactly the three headers Content-Type application/json,
+          Content-Length 16 and Date, and the body {"status": "ok"}. It holds for each of these calls, sent over a raw
+          socket: 101 header lines; one header line of more than 65,536 bytes; the request line GET /healthz without a
+          version, once without headers and once with 101 header lines; GET /healthz HTTP/2.0; GET /healthz junk; and
+          GET /healthz, 66,000 spaces, HTTP/1.1. Each of them writes one log line, with the status 200, and none with the
+          code of a refusal. In the log line of the last call the library has emptied the request line; its text between
+          the quotes is not tested.
+        kind: new
+        replaces: []
+        fails_without: "Today 101 headers and a long header line get 431, and the padded line gets 414, each with Server: BaseHTTP/0.6 Python/3.12.3. The calls without a version or with a refused one get a bare body without status line and headers. A build that adds only a branch in do_GET leaves all of this."
+        places: ["Handler.send_error in service/app.py", "Handler.do_GET in service/app.py", "the health answer in service/app.py"]
+        test: test_healthz_answers_the_same_whatever_follows_the_path
       - behaviour: >-
           GET /healthz sends Content-Type with the value application/json and Content-Length with the value 16.
         kind: new
@@ -96,6 +110,19 @@ tasks:
         places: ["Handler in service/app.py"]
         test: test_other_methods_on_healthz_answer_501_as_before
       - behaviour: >-
+          The library's refusals of every other call stay as before. With 101 header lines, GET /, GET /nothing,
+          GET //healthz, HEAD /healthz and POST /healthz answer 431 Too many headers. GET /healthz x HTTP/1.1 answers 400
+          with the reason Bad request syntax ('GET /healthz x HTTP/1.1'). GET of /healthz followed by 66,000 letters a
+          answers 414 Request-URI Too Long. All of them carry the headers Server, Date, Connection, Content-Type and
+          Content-Length in this order, with Connection close and Content-Type text/html;charset=utf-8. Without a version,
+          GET / and GET //healthz answer with the bare body {"message": "hello from the sample service"} and
+          {"error": "not found"}, without status line and headers.
+        kind: guard
+        replaces: []
+        fails_without: "A build that changes send_error for every call, raises the limit of 100 headers, compares self.path in send_error, or leaves out the check for GET changes these answers."
+        places: ["Handler.send_error in service/app.py", "Handler.do_GET in service/app.py"]
+        test: test_refusals_of_other_calls_stay_as_before
+      - behaviour: >-
           The README's table of calls holds the row | `GET /healthz` | 200, `{"status": "ok"}` | above the row for any other
           path. The two rows that stand there today stay as they are.
         kind: new
@@ -104,19 +131,19 @@ tasks:
         places: ["README.md"]
         test: test_the_readme_lists_healthz
     review_focus:
-      - risk: "The path is compared through self.path, in which the library has already folded //healthz into /healthz. The test has to send //healthz itself as the path."
-        test: test_other_paths_answer_404_as_before
+      - risk: "The path is compared through self.path, in which the library has already folded //healthz into /healthz, in do_GET or in send_error. The test has to send //healthz itself as the path, once plain and once with 101 headers."
+        test: test_refusals_of_other_calls_stay_as_before
       - risk: "Server is removed for every answer instead of this one, for example through version_string or send_header."
         test: test_root_answers_as_before
-      - risk: "Server stays in the health answer with an empty value. The test has to compare the names of all headers, not search for the version."
-        test: test_healthz_sends_only_type_length_and_date
-      - risk: "The log line is lost, because send_response_only writes none."
-        test: test_healthz_is_logged_like_every_request
+      - risk: "Only do_GET knows /healthz. The library then refuses a call with over 100 headers before do_GET runs and names the Python version in Server. The test needs a raw socket and has to read until the service closes the connection."
+        test: test_healthz_answers_the_same_whatever_follows_the_path
+      - risk: "For a call without a version, and for one with a refused version, the library leaves out status line and headers without an error. A test through http.client never sends such a call."
+        test: test_healthz_answers_the_same_whatever_follows_the_path
       - risk: "The test looks for README.md only in the folder above tests. The project's fault tool runs the tests from mutants/, which holds no README.md, and would stop. Search upwards from the test's own file."
         test: test_the_readme_lists_healthz
     hard: false
     hard_kinds: []
-    hard_reason: "One branch that compares the path with a constant, and one fixed answer; no process, shared state, login or date arithmetic is added."
+    hard_reason: "One check that compares words of the request line with constants, used in two places, and one fixed answer. The library keeps parsing the request, and nothing the client sends goes into the answer. No process, shared state, login or date arithmetic is added. A prototype of 23 changed lines gave the planned answer in every case named here."
     live_command: |-
       make run-background && test "$(curl -sS -w ' %{http_code}' http://127.0.0.1:8080/healthz)" = '{"status": "ok"} 200'
-    expected_lines: 110
+    expected_lines: 190
