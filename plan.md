@@ -19,30 +19,32 @@ about it, and every other call gets the answer it gets today.
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
 | The answer of `GET /` changes | The check for `/` stays first and as it is, and `Handler.answer`, which sends this answer, is not edited. The new `send_error` hands every refusal of a call that is not a health call to the library unchanged | 4 |
-| The 404 for any other unknown path changes | One check decides what a health call is, from the request line as the client sent it: the first word is `GET`, the second is `/healthz`, and at most one word follows. Every other path falls through to today's `else`, sent by the unedited `Handler.answer` | 5 |
+| The 404 for any other unknown path changes | One check decides what a health call is: the library has accepted the request line, its method is `GET`, and its second word, as the client sent it, is `/healthz`. Every other path falls through to today's `else`, sent by the unedited `Handler.answer` | 5 |
 | The answer to another method on `/healthz` changes | `Handler` gets no further `do_` method, so the library refuses with 501 through `send_error`. The check asks for `GET`, so this refusal goes out unchanged | 6 |
-| The body of `GET /healthz` reveals anything beyond `{"status": "ok"}`, such as versions, host names, paths or settings | The body is a constant in the code. The library's own error pages never answer a health call, because `send_error` gives the health answer instead | 1 |
+| The body of `GET /healthz` reveals anything beyond `{"status": "ok"}`, such as versions, host names, paths or settings | The body is a constant in the code. Once the library has accepted the request line, its error pages no longer answer a health call, because `send_error` gives the health answer instead | 1 |
 | The headers of `GET /healthz` reveal versions, host names, paths or settings | A health call has one answer on both ways out, `do_GET` and `send_error`. It does not go through `send_response`, the only place that adds `Server`, and names its three headers itself | 3 |
 
 ## External behavior
 
+All source lines are in `/usr/lib/python3.12/http/server.py`, Python 3.12.3.
+
 | Behavior relied on | Verified by | Evidence |
 | --- | --- | --- |
-| Python's `http.server` adds `Server: BaseHTTP/0.6 Python/3.12.3` and `Date` to every answer sent with `send_response` | sandbox | 2027-01-01: raw socket requests to the running service, Python 3.12.3; `/usr/lib/python3.12/http/server.py:503-504` |
-| Python's `http.server` folds several leading slashes into one before the handler sees the path: `GET //` gets the answer of `GET /`, and `//healthz` reaches the handler as `/healthz` | sandbox | 2027-01-01: `GET //` answered 200 with the greeting; `/usr/lib/python3.12/http/server.py:337-342` |
-| `raw_requestline` holds the request line as sent, up to 65,537 bytes, before the library parses or refuses anything. `path` is folded, and `requestline` is emptied for the 414 | sandbox | 2027-01-01: a prototype that reads it answered `//healthz` and `///healthz` with today's 404, and `GET /healthz` followed by 66,000 spaces with the health answer. `/usr/lib/python3.12/http/server.py`, `parse_request` and `handle_one_request` |
-| Every refusal of the library goes through `send_error`: 400 and 505 for the version, 400 for the number of words, 414, 431 for over 100 headers or a header line over 65,536 bytes, 501. Through `send_response` it adds `Server` | sandbox | 2027-01-01: today `GET /healthz` with 101 headers gets 431 with `Server: BaseHTTP/0.6 Python/3.12.3`; with `send_error` overridden it gets the health answer. `/usr/lib/python3.12/http/server.py`, same two methods; [documented method](https://docs.python.org/3.12/library/http.server.html) |
-| While `request_version` is `HTTP/0.9`, the library writes neither status line nor headers. It has this value for a call without a version, and during a refusal of the version | sandbox | 2027-01-01: today `GET /healthz` without a version gets a bare body. The prototype sets `request_version` to `protocol_version` first and sends status line and headers. `/usr/lib/python3.12/http/server.py`, `send_response_only`, `send_header`, `end_headers` |
-| A client still gets the whole answer if the library stopped reading its request early | sandbox | 2027-01-01, on the loopback address under Linux: 300 of 300 calls each with 101 headers, a header line of 65,603 bytes and 66,000 spaces. At 20 MB of headers the client's sending breaks off, as today, and the answer could still be read in 5 of 5 calls |
-| `send_response_only` writes the status line alone: no `Server`, no `Date`, and no log line | sandbox | 2027-01-01: raw answer of the prototype; `/usr/lib/python3.12/http/server.py:506-518`; [documented method](https://docs.python.org/3.12/library/http.server.html) |
-| A method without its own `do_` method gets 501 from the library | sandbox | 2027-01-01: `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS` and `get` on `/healthz`, each plain, with 101 headers and without a version: raw answers equal before and after the prototype; `/usr/lib/python3.12/http/server.py:417-422` |
+| Python's `http.server` adds `Server: BaseHTTP/0.6 Python/3.12.3` and `Date` to every answer sent with `send_response` | sandbox | 2027-01-01: raw socket requests to the running service; lines 503-504 |
+| It folds several leading slashes of `path` into one before the handler sees it: `GET //` gets the answer of `GET /`, and `//healthz` arrives as `/healthz`. `requestline` keeps the path as sent | sandbox | 2027-01-01: `GET //` answered 200 with the greeting; the prototype, which reads `requestline`, gave `//healthz` and `///healthz` today's 404; lines 283 and 341-342 |
+| `command` holds the method only once the library has accepted the whole request line. While it refuses that line, `command` is `None` (400 and 505) or empty (414) | sandbox | 2027-01-01: `GET /healthz` followed by `HTTP/2.0`, by `junk`, by `x HTTP/1.1` and by 66,000 spaces: raw answers and log lines equal before and after the prototype; lines 278, 335 and 408 |
+| After it has accepted the request line of a `GET`, the library refuses only with 431: for over 100 headers, or a header line over 65,536 bytes. It does so through `send_error`, which adds `Server` | sandbox | 2027-01-01: today `GET /healthz` with 101 headers gets 431 with `Server: BaseHTTP/0.6 Python/3.12.3`; with `send_error` overridden it gets the health answer; lines 345-359; [documented method](https://docs.python.org/3.12/library/http.server.html) |
+| To a call in the form HTTP/0.9, which names no version, the library sends the body alone, without status line and headers. It answers once the headers end with a blank line or the client closes its sending side | sandbox | 2027-01-01: `GET /` and `GET /healthz` without a version, today and with the prototype: no answer within 1 second after the request line alone, then the bare body after the close; lines 346, 508, 522 and 536 |
+| A client still gets the whole answer if the library stopped reading its headers early | sandbox | 2027-01-01, on the loopback address under Linux: 600 of 600 calls with 101 headers or a header line of 65,603 bytes. At 20 MB of headers the client's sending breaks off, as today, and the answer could still be read in 5 of 5 calls |
+| `send_response_only` writes the status line alone: no `Server`, no `Date`, and no log line | sandbox | 2027-01-01: raw answer of the prototype; lines 506-518; [documented method](https://docs.python.org/3.12/library/http.server.html) |
+| A method without its own `do_` method gets 501 from the library | sandbox | 2027-01-01: `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS` and `get` on `/healthz`, each plain, with 101 headers and without a version: raw answers equal before and after the prototype; lines 417-422 |
 | `mutmut`, the project's fault tool, runs the tests from a copy in `mutants/` that holds `tests/` but not `README.md` | sandbox | 2027-01-01: a test that opened `README.md` in the folder above `tests/` ended its run with `FileNotFoundError`; one that searches upwards from its own file passed |
 
 ## Existing tools
 
 | Tool | Tried or read | Licence | Used, or why not |
 | --- | --- | --- | --- |
-| Python's `http.server` 3.12.3 | Tried: a prototype on it meets criteria 1 to 6, also for the calls the library refuses by itself | PSF License 2 | Used. It already runs the service, and one fixed answer needs nothing more |
+| Python's `http.server` 3.12.3 | Tried: a prototype on it meets criteria 1 to 6, also with more headers than the library accepts | PSF License 2 | Used. It already runs the service, and one fixed answer needs nothing more |
 | [py-healthcheck 1.10.1](https://pypi.org/project/py-healthcheck/) | Read its page | MIT | Not used. It adds routes to Flask or Tornado, and this service uses neither. Its output lists the result of each check, which the operator forbids |
 | A paid monitoring service | Not looked at | - | Not used. It would ask this address, not provide it |
 
@@ -51,13 +53,14 @@ about it, and every other call gets the answer it gets today.
 It reuses the handler and the server that run today. It adds one check, one answer and one override of `send_error`. The
 rules run in `Handler`, which `tests/test_app.py` reaches over a real connection.
 
-The rule: a request line `GET /healthz`, with or without one more word, always gets the health answer. What follows the
-path, be it a version or headers, is never a reason to answer otherwise, because the endpoint reads no input.
+The rule: a health call is a request line that the library accepted, with the method `GET` and the path `/healthz` as
+sent. In code: `command` is `GET`, and the second word of `requestline` is `/healthz`. Headers never change its answer.
+A request line that the library refuses or does not read to its end is no health call and keeps today's refusal.
 
 1. `<request line and headers>` -> `http.server` (exists) - parses them, then calls `do_GET`, or `send_error` if it refuses the call
 2. `Handler.do_GET` (exists) - `path` is `/`: the greeting, as today. Otherwise, a health call: step 4. Otherwise: 404, as today
-3. `Handler.send_error` (new, overrides the library's) - a health call: step 4. Otherwise: the library's own `send_error`, with the same arguments
-4. Health answer in `Handler` (new) - writes one log line with 200, then the status line, `Date`, `Content-Type`, `Content-Length` and the fixed body, also if the client named no version
+3. `Handler.send_error` (new, overrides the library's) - a health call, so its headers were refused: step 4. Otherwise: the library's own `send_error`, with the same arguments
+4. Health answer in `Handler` (new) - writes one log line with 200, then the status line, `Date`, `Content-Type`, `Content-Length` and the fixed body
 5. out: 200 `{"status": "ok"}`; nothing is stored
 
 ```mermaid
@@ -79,9 +82,9 @@ sequenceDiagram
         end
     else the library refuses the call
         L->>E: 3. send_error
-        alt health call
+        alt health call, only its headers are refused
             E->>H: 4. send the health answer
-        else any other call
+        else any other call, or the request line is refused
             E-->>C: the library's refusal, as today
         end
     end
@@ -118,10 +121,11 @@ None - no command is added or changed; see Surface
 | The answer that monitors will rely on | `GET /healthz` → 200, `Content-Type: application/json`, `{"status": "ok"}` | More fields, such as a version or uptime: the operator forbids anything beyond the status |
 
 - Nothing else in this change is hard to reverse
-- Rejected: comparing `path` or `requestline`. `path` would give `//healthz` a 200 (5), and `requestline` is empty when the library refuses a long line
-- Rejected: keeping the library's 431 for a health call and only dropping its `Server`. The caller would get neither 200 nor the three headers (1, 3)
+- Rejected: a health answer also where the library refuses the request line. After 65,537 bytes the library stops reading, so `/healthz` and `/healthz/` can look the same there (5), and the 400 and 505 are answers of today
+- Rejected: comparing `path`. It would give `//healthz` a 200 (5)
+- Rejected: only a branch in `do_GET`. With over 100 headers the library's 431 would answer and name the Python version (1, 3)
 - Rejected: raising the library's limit of 100 headers. It is one value for the whole process, so `GET /` with many headers would answer differently (4)
-- Rejected: an empty `version_string` or an overridden `send_header` to drop `Server`. The first acts on every answer (4, 5, 6), and both leave the 431 and the bare answer to a call without a version
+- Rejected: an empty `version_string` or an overridden `send_header` to drop `Server`. The first acts on every answer (4, 5, 6), and both leave the 431
 
 ## Criteria
 
@@ -162,19 +166,19 @@ of `Date` may differ.
 | Time and dates | `Date` holds the current time in GMT, made by the library as in every other answer (3). Nothing else depends on time |
 | Two calls at once | Each gets the full answer. Each request has its own thread and handler, and they share only a constant |
 | A second call | The same status and body (1) |
-| An error or refusal | A health call has none: where the library would refuse it, it gets the health answer (1, 2, 3). Refusals of every other call (400, 414, 431, 501, 505) stay as they are, `Server` included |
+| An error or refusal | Refused headers do not stop a health call: it gets the health answer (1, 2, 3). Every other refusal (400, 414, 431, 501, 505) stays as it is, `Server` included |
 | The client leaves before the answer is sent | As for `GET /` today: that one thread ends, and the service goes on |
 | The service is stopped or hangs | No answer, so the caller sees a failed connection or its own time limit. No 200 comes from a service that does not run |
 | `GET /healthz` with over 100 headers, or with a header line over 65,536 bytes | The health answer (1, 2, 3) |
 | Any other call with over 100 headers, or with a header line over 65,536 bytes | 431 from the library, as before |
-| A request line over 65,536 bytes | 414 from the library, as before. If it is `GET /healthz` followed by spaces, the health answer |
+| A request line over 65,536 bytes, whatever it holds, also `/healthz` and then spaces | 414 from the library, as before. The library never reads the line to its end, so the path is not known |
 | Headers of many megabytes | The health answer, sent once the library stops reading. The client's sending may break off, as for any refused call today |
-| `GET /healthz` whose headers never end | No answer until the client ends them or closes the connection, as for every call today; other calls go on |
+| `GET /healthz`, with or without a version, whose headers do not end | No answer until the client sends the blank line or closes its sending side, as for every call today; other calls go on |
 | A query, a trailing slash, other letters, an encoded letter, several leading slashes, `#x`, or a full address as path | 404, as before (5) |
 | Four or more words in the request line, such as `GET /healthz x HTTP/1.1` | 400 from the library, as before. This is not a call of `/healthz` |
-| `GET /healthz` with a version the library refuses, such as `HTTP/2.0`, or a word that is no version | The health answer, sent as HTTP/1.0 (1, 2, 3) |
+| `GET /healthz` with a version the library refuses, such as `HTTP/2.0`, or a word that is no version | The library's bare error page for 505 or 400, as before. It names no version of the service |
 | Several spaces between the words of the request line | The library splits at any run of spaces, so the path is `/healthz` and gets the health answer |
-| `GET /healthz` without an HTTP version (HTTP/0.9) | The health answer with status line and headers (1, 2, 3). Every other call without a version gets the bare body or refusal it gets today |
+| `GET /healthz` in the form HTTP/0.9, which names no version | The 16 bytes `{"status": "ok"}` alone. This form has no status line and no headers, and the library leaves them out for every path, as before |
 | A request with a body or a login header | Both are ignored, as for `GET /`; the answer is the same (1) |
 | The log | One line for each health call, with the status 200, written before the answer goes out. No line with a refusal's code stands beside it |
 
