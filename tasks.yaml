@@ -122,7 +122,7 @@ tasks:
       - finding: operator-readme
         words: "The sentence in README.md about all other addresses must say that an address made of slashes only gets the greeting too. Addresses with a semicolon are out of scope: no caller uses them, and nothing has to be tested for them. Everything else stays as it is built."
         no_test: "The operator requests a documentation sentence; review the wording directly against criterion 6 rather than adding a test."
-    depends_on: []
+    depends_on: [T1]
     files: [README.md]
     test_files: []
     new_packages: []

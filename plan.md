@@ -203,4 +203,4 @@ T4 guards the legacy HEAD response without changing the service. A raw `HEAD / H
 
 T5 corrects only the existing README route-table sentence: a GET address made only of slashes also returns the greeting in criterion 3. The existing service and tests remain unchanged; addresses containing a semicolon are out of scope. Review the sentence directly against criterion 6, without adding a test for documentation wording.
 
-T1–T4 are merged historical tasks, retained unchanged in `tasks.yaml` for traceability, not scheduled again. T5 is the only open task and does not wait for a task to be built.
+T1–T4 are merged historical tasks, retained unchanged in `tasks.yaml` for traceability, not scheduled again. T5 is the only open task; its dependency on T1 records an already satisfied ordering constraint because both name README.md.
