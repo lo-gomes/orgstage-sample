@@ -1,0 +1,122 @@
+# tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
+estimate:
+  expected: {tokens: 730000, usd: 18, hours: 1.5, sessions: 17}
+  at_most: {tokens: 1080000, usd: 27, hours: 2.5, sessions: 25}
+  depends_on: >-
+    How often a step is refused. The order counts 13 sessions and 558,964 tokens if nothing is refused, about 43,000
+    tokens for each session still to come. A refused round costs about two sessions: expected are two such rounds, the
+    most leaves room for six. Hours are working time of the agents at about 7 seconds for 1,000 tokens, without the time
+    the operator takes to answer. Dollars are a rough guess at 25 dollars for a million tokens: the price could not be
+    looked up from here.
+decisions: []
+no_code: {}
+tasks:
+  - key: T1
+    kind: change
+    title: "Answer GET /healthz with 200 and the fixed status, and leave every other answer as it is"
+    slice: S1
+    criteria: [1, 2, 3, 4, 5, 6, 7]
+    points: []
+    depends_on: []
+    files:
+      - service/app.py
+      - README.md
+    test_files:
+      - tests/test_app.py
+    new_packages: []
+    stubs: []
+    interfaces: { takes: [], gives: [] }
+    design_parts:
+      - Must never
+      - External behavior
+      - Shape
+      - Surface
+      - Landing
+      - Edge cases
+    behaviours:
+      - behaviour: >-
+          GET /healthz answers with status 200 and a body of exactly the 16 bytes {"status": "ok"}, compared as bytes and
+          not as parsed JSON. No login is sent. Asked twice in a row, status and body are the same both times.
+        kind: new
+        replaces: []
+        fails_without: "Today /healthz answers 404 with {\"error\": \"not found\"}."
+        places: ["Handler.do_GET in service/app.py"]
+        test: test_healthz_answers_200_with_the_fixed_body
+      - behaviour: >-
+          GET /healthz sends Content-Type with the value application/json and Content-Length with the value 16.
+        kind: new
+        replaces: []
+        fails_without: "Today the answer is the 404, whose Content-Length is 22."
+        places: ["the health answer in service/app.py"]
+        test: test_healthz_sends_its_type_and_length
+      - behaviour: >-
+          GET /healthz sends exactly three headers, each once: Content-Type, Content-Length and Date. Server is absent.
+          Date holds a valid HTTP date. The order of the three is free.
+        kind: new
+        replaces: []
+        fails_without: "Today the answer also carries Server: BaseHTTP/0.6 Python/3.12.3, which names the Python version."
+        places: ["the health answer in service/app.py"]
+        test: test_healthz_sends_only_type_length_and_date
+      - behaviour: >-
+          GET /healthz writes one line to the service's output before the answer goes out, in the form of every other
+          request: the client's address, the request line in quotes, the status 200 and a hyphen, for example
+          127.0.0.1 "GET /healthz HTTP/1.1" 200 -
+        kind: new
+        replaces: []
+        fails_without: "Today the line for this call ends with 404 -. An answer built on send_response_only alone writes no line."
+        places: ["the health answer in service/app.py"]
+        test: test_healthz_is_logged_like_every_request
+      - behaviour: >-
+          GET /, GET // and GET /// answer as before: 200 OK, the headers Server, Date, Content-Type and Content-Length in
+          this order, Server with BaseHTTP/0.6 and the running Python version, Content-Type application/json,
+          Content-Length 44, and the body {"message": "hello from the sample service"} byte for byte.
+        kind: guard
+        replaces: []
+        fails_without: "A build that drops Server for the whole handler, or compares the path as sent with / as well, changes these answers."
+        places: ["Handler.do_GET in service/app.py", "Handler.answer in service/app.py"]
+        test: test_root_answers_as_before
+      - behaviour: >-
+          GET of /nothing, /healthz/, /healthz?x=1, /HEALTHZ, /%68ealthz and //healthz answers as before: 404 Not Found,
+          the headers Server, Date, Content-Type and Content-Length in this order, Server with BaseHTTP/0.6 and the
+          running Python version, Content-Type application/json, Content-Length 22, and the body {"error": "not found"}
+          byte for byte.
+        kind: guard
+        replaces: []
+        fails_without: "A build that compares self.path answers //healthz with 200; one that compares a prefix or cuts off the query answers /healthz/ or /healthz?x=1 with 200."
+        places: ["Handler.do_GET in service/app.py"]
+        test: test_other_paths_answer_404_as_before
+      - behaviour: >-
+          HEAD /healthz answers 501 with the reason Unsupported method ('HEAD') and no body. POST /healthz answers 501
+          with the reason Unsupported method ('POST') and the library's HTML page as body. Both carry the headers Server,
+          Date, Connection, Content-Type and Content-Length in this order, with Connection close and Content-Type
+          text/html;charset=utf-8, as before.
+        kind: guard
+        replaces: []
+        fails_without: "A build that adds do_HEAD or do_POST to the handler answers these calls itself."
+        places: ["Handler in service/app.py"]
+        test: test_other_methods_on_healthz_answer_501_as_before
+      - behaviour: >-
+          The README's table of calls holds the row | `GET /healthz` | 200, `{"status": "ok"}` | above the row for any other
+          path. The two rows that stand there today stay as they are.
+        kind: new
+        replaces: []
+        fails_without: "Today the table has no row for GET /healthz."
+        places: ["README.md"]
+        test: test_the_readme_lists_healthz
+    review_focus:
+      - risk: "The path is compared through self.path, in which the library has already folded //healthz into /healthz. The test has to send //healthz itself as the path."
+        test: test_other_paths_answer_404_as_before
+      - risk: "Server is removed for every answer instead of this one, for example through version_string or send_header."
+        test: test_root_answers_as_before
+      - risk: "Server stays in the health answer with an empty value. The test has to compare the names of all headers, not search for the version."
+        test: test_healthz_sends_only_type_length_and_date
+      - risk: "The log line is lost, because send_response_only writes none."
+        test: test_healthz_is_logged_like_every_request
+      - risk: "The test looks for README.md only in the folder above tests. The project's fault tool runs the tests from mutants/, which holds no README.md, and would stop. Search upwards from the test's own file."
+        test: test_the_readme_lists_healthz
+    hard: false
+    hard_kinds: []
+    hard_reason: ""
+    live_command: |-
+      make run-background && test "$(curl -sS -w ' %{http_code}' http://127.0.0.1:8080/healthz)" = '{"status": "ok"} 200'
+    expected_lines: 110

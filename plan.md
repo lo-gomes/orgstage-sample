@@ -15,52 +15,95 @@ When this ships, `GET /healthz` answers 200 `{"status": "ok"}` while the service
 about it, and every other call gets the answer it gets today.
 
 ## Must never
-<!-- [P1] harm and criterion · [P3] only the column Mechanism; until then it holds `P3` -->
 
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
-| The answer of `GET /` changes | P3 | 4 |
-| The 404 for any other unknown path changes | P3 | 5 |
-| The answer to another method on `/healthz` changes | P3 | 6 |
-| The body of `GET /healthz` reveals anything beyond `{"status": "ok"}`, such as versions, host names, paths or settings | P3 | 1 |
-| The headers of `GET /healthz` reveal versions, host names, paths or settings | P3 | 3 |
+| The answer of `GET /` changes | The check for `/` stays first and as it is, and `Handler.answer`, which sends this answer, is not edited | 4 |
+| The 404 for any other unknown path changes | The new branch runs only if the path as the client sent it, taken from `requestline`, equals `/healthz`. Every other path falls through to today's `else`, sent by the unedited `Handler.answer` | 5 |
+| The answer to another method on `/healthz` changes | `Handler` gets no further `do_` method, so the library answers 501 before any code of this service runs | 6 |
+| The body of `GET /healthz` reveals anything beyond `{"status": "ok"}`, such as versions, host names, paths or settings | The body is a constant in the code. Nothing of the request, the machine or the settings goes into it | 1 |
+| The headers of `GET /healthz` reveal versions, host names, paths or settings | This answer does not go through `send_response`, the only place that adds `Server`. It names its three headers itself | 3 |
 
 ## External behavior
-<!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
-     What only the operator could answer: `doc`, evidence `operator, AD-004: "<their words>"`. -->
 
 | Behavior relied on | Verified by | Evidence |
 | --- | --- | --- |
 | Python's `http.server` adds `Server: BaseHTTP/0.6 Python/3.12.3` and `Date` to every answer sent with `send_response` | sandbox | 2027-01-01: raw socket requests to the running service, Python 3.12.3; `/usr/lib/python3.12/http/server.py:503-504` |
 | Python's `http.server` folds several leading slashes into one before the handler sees the path: `GET //` gets the answer of `GET /`, and `//healthz` reaches the handler as `/healthz` | sandbox | 2027-01-01: `GET //` answered 200 with the greeting; `/usr/lib/python3.12/http/server.py:337-342` |
+| `requestline` keeps the request line as sent, so its second word is `//healthz` where `path` already says `/healthz` | sandbox | 2027-01-01: a prototype that compares this word answered `//healthz` and `///healthz` with today's 404; one that compares `path` answered them with 200. `/usr/lib/python3.12/http/server.py:283-284`; [documented attribute](https://docs.python.org/3.12/library/http.server.html) |
+| `send_response_only` writes the status line alone: no `Server`, no `Date`, and no log line | sandbox | 2027-01-01: raw answer of the prototype; `/usr/lib/python3.12/http/server.py:506-518`; [documented method](https://docs.python.org/3.12/library/http.server.html) |
+| A method without its own `do_` method gets 501 from the library | sandbox | 2027-01-01: `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS` and `get` on `/healthz`, raw answers equal before and after the prototype; `/usr/lib/python3.12/http/server.py:417-422` |
+| `mutmut`, the project's fault tool, runs the tests from a copy in `mutants/` that holds `tests/` but not `README.md` | sandbox | 2027-01-01: a test that opened `README.md` in the folder above `tests/` ended its run with `FileNotFoundError`; one that searches upwards from its own file passed |
 
 ## Existing tools
-<!-- [P3] added. Open source first, then paid. The spec writer names what it found under Sources. -->
 
 | Tool | Tried or read | Licence | Used, or why not |
 | --- | --- | --- | --- |
+| Python's `http.server` 3.12.3 | Tried: a prototype on it meets criteria 1 to 6 | PSF License 2 | Used. It already runs the service, and one fixed answer needs nothing more |
+| [py-healthcheck 1.10.1](https://pypi.org/project/py-healthcheck/) | Read its page | MIT | Not used. It adds routes to Flask or Tornado, and this service uses neither. Its output lists the result of each check, which the operator forbids |
+| A paid monitoring service | Not looked at | - | Not used. It would ask this address, not provide it |
 
 ## Shape
-<!-- [P3] numbered path with (exists)/(new) · `sequenceDiagram` or `flowchart` with the same names · `erDiagram` with a `New:` line,
-     or `Data: none - <why>` · states, or `States: none - <why>` · **Changes underneath** with the row `shared code` naming every caller -->
+
+It reuses the handler and the server that run today and adds one branch and one way to send an answer without `Server`.
+The rules run in `Handler`, which `tests/test_app.py` reaches over a real connection.
+
+1. `GET <path>` -> `http.server` (exists) - parses the request line, folds leading slashes in `path`, keeps `requestline` as sent, calls `do_GET`
+2. `Handler.do_GET` (exists) - `path` is `/`: the greeting, as today. Otherwise, the path as sent is exactly `/healthz`: the health answer. Otherwise: 404, as today
+3. Health answer in `Handler` (new) - writes the log line as for every request, then the status line, `Date`, `Content-Type`, `Content-Length` and the fixed body
+4. out: 200 `{"status": "ok"}`; nothing is stored
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant L as http.server
+    participant D as Handler.do_GET
+    participant H as Health answer
+    C->>L: 1. GET path
+    L->>D: 2. path and requestline
+    alt path is /
+        D-->>C: 200 greeting, as today
+    else path as sent is /healthz
+        D->>H: 3. send the health answer
+        H-->>C: 4. 200 {"status": "ok"}, without Server
+    else any other path
+        D-->>C: 404, as today
+    end
+```
+
+Data: none - the answer is fixed and nothing is stored
+
+States: none - the service has no states besides running and stopped, and reads none from outside
+
+**Changes underneath**
+
+| Front | What changes |
+| --- | --- |
+| domain | `/healthz` was an unknown path and is now a known one. Nothing in the repository asks for it (`grep -rn healthz`: no hit) |
+| stored data | nothing to migrate |
+| readers | the README's table of calls (7) |
+| shared code | `Handler.do_GET` gets one branch. Callers (`grep -rnE "do_GET\|Handler"`): only the library, through `serve` in `service/app.py:28`. Who asks over HTTP: `scripts/service.py:24` with `GET /` (4), `tests/test_app.py` with `/` and `/nothing` (4, 5). `Handler.answer` is not changed |
 
 ## Surface
-<!-- [P3] HTTP routes only. A program without routes: `None - no route; see Commands` -->
 
 | Route | In | Out | Status | Who |
 | --- | --- | --- | --- | --- |
+| `GET /healthz` | nothing | `{"status": "ok"}` | `200` | anyone who can reach the service |
 
 ## Commands
-<!-- [P3] added. Only what the criteria already promise, in one place. -->
 
-| Command | Arguments and input | Output | Exit codes |
-| --- | --- | --- | --- |
+None - no command is added or changed; see Surface
 
 ## Landing
-<!-- [P3] one-way doors with the literal shape and the rejected way, or `None - <why nothing here is one-way>` -->
 
 | One-way door | Literal shape | Alternative rejected |
 | --- | --- | --- |
+| The answer that monitors will rely on | `GET /healthz` → 200, `Content-Type: application/json`, `{"status": "ok"}` | More fields, such as a version or uptime: the operator forbids anything beyond the status |
+
+- Nothing else in this change is hard to reverse
+- Rejected: comparing `path`, as the check for `/` does. `//healthz` would answer 200 (5)
+- Rejected: an empty `version_string` or an overridden `send_header` to drop `Server`. Both act on every answer of the handler, so they put 4, 5 and 6 at risk
+- Rejected: writing the answer as raw bytes. It would repeat the library's date and status line for no gain
 
 ## Criteria
 
@@ -95,10 +138,22 @@ of `Date` may differ.
 7. The README's table of calls SHALL hold a row for `GET /healthz` with the answer 200, `{"status": "ok"}`
 
 ## Edge cases
-<!-- [P3] added. Time and dates, races, errors, a process that ends or hangs, sizes, malformed input, a second run. No open row. -->
 
 | Case | Expected result, or criterion |
 | --- | --- |
+| Time and dates | `Date` holds the current time in GMT, made by the library as in every other answer (3). Nothing else depends on time |
+| Two calls at once | Each gets the full answer. Each request has its own thread and handler, and they share only a constant |
+| A second call | The same status and body (1) |
+| An error or refusal | The endpoint has no failing path of its own. Errors of the library (400, 414, 501) stay as they are |
+| The client leaves before the answer is sent | As for `GET /` today: that one thread ends, and the service goes on |
+| The service is stopped or hangs | No answer, so the caller sees a failed connection or its own time limit. No 200 comes from a service that does not run |
+| A request line over 65,536 bytes | 414 from the library, as before |
+| A query, a trailing slash, other letters, an encoded letter, several leading slashes, `#x`, or a full address as path | 404, as before (5) |
+| Four words in the request line | 400 from the library, as before |
+| Several spaces between the words of the request line | The library splits at any run of spaces, so the path is `/healthz` and gets the health answer |
+| `GET /healthz` without an HTTP version (HTTP/0.9) | The body alone. This form has no status line and no headers, in any answer of the service |
+| A request with a body or a login header | Both are ignored, as for `GET /`; the answer is the same (1) |
+| The log | One line for each call, as for every request, with the status 200, written before the answer goes out |
 
 ## Forgotten requirements
 
