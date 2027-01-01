@@ -1,9 +1,10 @@
 estimate:
-  expected: {tokens: 3520000, usd: 125, hours: 11, sessions: 72}
-  at_most: {tokens: 4400000, usd: 250, hours: 18, sessions: 90}
-  depends_on: "Whole ticket includes 2880444 tokens and 59 sessions already used. This planning, its review, one non-hard task and final feature review require at least 68 sessions and about 3319833 tokens overall without refusals. Expected allows four extra sessions; maximum allows twenty-two. Tokens, cost and hours are estimates, not measured spend or elapsed time, and depend on review refusals and repair rounds."
+  expected: {tokens: 3900000, usd: 150, hours: 14, sessions: 82}
+  at_most: {tokens: 5100000, usd: 300, hours: 24, sessions: 105}
+  depends_on: "Whole ticket has used 3276914 tokens in 69 sessions. This plan, review, one non-hard task and finished-feature review require at least 78 sessions and about 3704337 tokens without refusals. Expected allows four additional sessions; maximum allows 27. Cost and elapsed hours are estimates, not measured spend, and depend on review refusals and repair rounds."
 decisions: []
-no_code: {}
+no_code:
+  6: "Documentation wording is reviewed directly; no program fault or automated wording test is needed."
 tasks:
   - key: T1
     kind: change
@@ -112,6 +113,30 @@ tasks:
     hard_reason: "Three parametrized tests against the program as it stands; the program does not change."
     live_command: null
     expected_lines: 35
+  - key: T5
+    kind: check_repair
+    title: Correct the README slash-only exception
+    criteria: [6]
+    points:
+      - finding: operator-readme
+        words: "The sentence in README.md about all other addresses must say that an address made of slashes only gets the greeting too. Addresses with a semicolon are out of scope: no caller uses them, and nothing has to be tested for them. Everything else stays as it is built."
+        no_test: "The operator requests a documentation sentence; review the wording directly against criterion 6 rather than adding a test."
+    depends_on: [T1]
+    files: [README.md]
+    test_files: []
+    new_packages: []
+    stubs: []
+    interfaces:
+      takes: ["README.md route table and the existing greeting in criterion 3; T1-T4 are already merged."]
+      gives: ["The sentence about GET requests to other addresses states that addresses made only of slashes also return the greeting; all other text and the service and tests remain unchanged."]
+    design_parts: [Fix task evidence]
+    behaviours: []
+    review_focus: []
+    hard: false
+    hard_kinds: []
+    hard_reason: "One documentation sentence; no program or test changes."
+    live_command: null
+    expected_lines: 2
   - key: T3
     kind: tests_only
     title: Guard the legacy unsupported POST reason and body
