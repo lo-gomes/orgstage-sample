@@ -150,6 +150,22 @@ def test_other_methods_remain_unsupported(port, method, path):
 
 
 @pytest.mark.parametrize("path", ["/"], ids=["criterion-5"])
+def test_head_preserves_legacy_error_reason_and_length(port, path):
+    # An explicit do_HEAD calling send_error(501) changes the reason and length.
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+        connection.sendall(f"HEAD {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n".encode())
+        reply = b"".join(iter(lambda: connection.recv(4096), b""))
+    head, separator, body = reply.partition(b"\r\n\r\n")
+    lines = head.split(b"\r\n")
+    headers = dict(line.split(b": ", 1) for line in lines[1:])
+    assert separator == b"\r\n\r\n"
+    assert lines[0] == b"HTTP/1.0 501 Unsupported method ('HEAD')"
+    assert headers[b"Content-Type"] == b"text/html;charset=utf-8"
+    assert headers[b"Content-Length"] == b"357"
+    assert body == b""
+
+
+@pytest.mark.parametrize("path", ["/"], ids=["criterion-5"])
 def test_post_preserves_legacy_error_reason_and_body(port, path):
     # An explicit do_POST with a different 501 message changes the reason and body.
     expected = (
