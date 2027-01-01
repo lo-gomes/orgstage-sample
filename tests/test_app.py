@@ -147,6 +147,30 @@ def post(port, body, *fields):
     return exchange(port, head(length(len(body)), *fields) + body)
 
 
+def handled(*pieces):
+    """What the handler alone answers to these pieces, and the bytes it left unread in its socket.
+
+    The first piece lies in the socket before the handler starts. Each other one is sent once all before it is taken.
+    """
+    client, server_side = socket.socketpair()
+    with ThreadPoolExecutor(1) as pool, client, server_side:  # the sockets close first, which ends a handler that hangs
+        client.settimeout(5)
+        server_side.settimeout(5)
+        client.sendall(pieces[0])
+        running = pool.submit(app.Handler, server_side, ("127.0.0.1", 0), None)
+        for piece in pieces[1:]:
+            until(lambda: not answered(server_side) or answered(client) or running.done())
+            send(client, piece)
+        running.result(15)
+        server_side.shutdown(socket.SHUT_WR)
+        raw = receive(client)[0]
+        client.shutdown(socket.SHUT_WR)
+        left = b""
+        while piece := server_side.recv(65536):
+            left += piece
+        return raw, left
+
+
 def until(condition, seconds=5):
     end = time.monotonic() + seconds
     while not condition():
@@ -201,6 +225,14 @@ def test_echo_answers_with_the_object_it_was_sent(port):
         assert until(lambda: unread(port, client) == 0 or answered(client)), "the first piece was not read"
         send(client, b': 4}{"e": 5}')
         assert json.loads(check_echo(receive(client)[0], "bytes behind the second piece")) == {"d": 4}
+    # never looked at also means never taken: they are still in the socket when the handler is done
+    for pieces, sent, behind in (
+            ([head(length(8)) + b'{"f": 6}' + b'{"g": 7}'], {"f": 6}, b'{"g": 7}'),
+            ([head(length(2)) + b"{}" + b"s" * 5000], {}, b"s" * 5000),
+            ([head(length(8)) + b'{"h"', b": 8}" + b"behind"], {"h": 8}, b"behind")):
+        raw, left = handled(*pieces)
+        assert json.loads(check_echo(raw, pieces)) == sent
+        assert left == behind, f"{len(left)} of the {len(behind)} bytes behind the body were left unread: {left[:50]!r}"
 
 
 def number(text):
@@ -244,11 +276,13 @@ def test_echo_keeps_every_key_and_value(port):
         b'{"a": 1e100000000000000000000, "b": -2.5E-100000000000000000000}',
         b'{"n":' + b"7" * 4089 + b"}",
         b'{"big": 9007199254740993, "long": 123456789012345678901234567890, "neg": -0.000000000000000000000001}',
+        b'{"zeros": [0, -0, 0.0, -0.50, 10, 1E+2, 0e7, 100.001e-02]}',
         b'{"a": 1, "a": 2}',
         b'{"o": {"k": [{"x": 1.10, "y": false, "x": 2e-400}, [3, 1, 2], null]}, "o": {}, "e": [], "t": true}',
         b'{"a": "\\ud800", "\\udfff": "b\\ud800c"}',
         '{"schl\u00fcssel": "\u00e9 \u20ac \U0001f600 \u2028", "": ""}'.encode(),
         b'{"esc": "\\u0000\\n\\t\\"\\\\ \\ud83d\\ude00", "sp": "  two  "}',
+        b'{"more": "\\b\\f\\r\\/\\u00E9\x7f"}',
         b' \t\r\n {"spaced": [ 1 , 2 ]} \r\n\t ',
     ]
     for body in bodies:
@@ -279,6 +313,18 @@ def test_echo_waits_for_a_body_in_pieces(port):
             time.sleep(0.03)
             send(client, body[i:i + 1])
         assert json.loads(check_echo(receive(client)[0], body)) == {"many": [1, 2, 3]}
+
+    # a client that hopes for a "100 Continue": none comes, neither while the body is missing nor before the 200
+    for value in (b"100-continue", b"100-Continue"):
+        expect, body = b"Expect: " + value, b'{"expect": "' + value + b'"}'
+        answer = post(port, body, expect)
+        assert json.loads(check_echo(answer, "Expect, body at once")) == {"expect": value.decode()}
+        with connect(port) as client:
+            send(client, head(length(len(body)), expect))
+            early = answered(client, 1)
+            assert not early, f"something was sent before the body came: {receive(client)[0]!r}"
+            send(client, body)
+            assert json.loads(check_echo(receive(client)[0], "Expect, body later")) == {"expect": value.decode()}
 
 
 def test_echo_needs_a_usable_length(port):
@@ -314,23 +360,9 @@ def test_echo_refuses_a_long_body_without_reading_it(port):
 
     long = bytes(range(256)) * 16 + b"!"
     assert len(long) == 4097
-    client, server_side = socket.socketpair()
-    with client, server_side:
-        client.settimeout(5)
-        server_side.settimeout(5)
-        client.sendall(head(length(4097)) + long)
-        app.Handler(server_side, ("127.0.0.1", 0), None)
-        server_side.shutdown(socket.SHUT_WR)
-        check_error(receive(client)[0], 413, "sent with the headers")
-        server_side.settimeout(1)
-        left = b""
-        with contextlib.suppress(TimeoutError):
-            while len(left) < 4097:
-                piece = server_side.recv(4097 - len(left))
-                if not piece:
-                    break
-                left += piece
-        assert left == long, f"only {len(left)} of the 4097 bytes of the body were left unread"
+    raw, left = handled(head(length(4097)) + long)
+    check_error(raw, 413, "sent with the headers")
+    assert left == long, f"only {len(left)} of the 4097 bytes of the body were left unread"
 
 
 def test_echo_refuses_what_is_not_a_json_object(port):
@@ -341,7 +373,16 @@ def test_echo_refuses_what_is_not_a_json_object(port):
         b'{"a": "\xff"}', b'{"a": "\xed\xa0\x80"}', '{"a": 1}'.encode("utf-16"), '{"a": 1}'.encode("utf-16-le"),
         '{"a": 1}'.encode("utf-32"), b'\xef\xbb\xbf{"a": 1}', b'{"a": "\x01"}', b"\x0c{}", b"{}\x00",
         b"[" * 4096, b'{"a":' * 819,
+        # almost an object: each breaks one rule of JSON inside the braces
+        b'{"a": 1 "b": 2}', b'{"a" 1}', b'{"a"}', b'{"a":}', b"{,}", b'{"a": 1,, "b": 2}', b'{"a": [1,]}',
+        b'{"a": [1 2]}', b'{"a": [,1]}', b'{"a": [1}', b'{"a": 1]', b"{a: 1}", b"{1: 2}", b'{"a": b}', b'{"a": True}',
+        b'{"a": nul}', b'{"a": "b}', b'{"a": "\\x41"}', b'{"a": "\\u00g1"}', b'{"a": "\\u12"}', b'{"a": "\n"}',
+        b'{"\t": 1}', b'{"a": 1 # b\n}', b'{"a":\x0b1}', b'{"a":\xc2\xa01}',
     ]
+    # none of these is a number of JSON: as a value of the object, and deeper
+    for wrong in ("01", "-01", "00", "-00", "007", "01.5", "00e1", "+1", "-", "--1", "1.", "-1.", ".5", "-.5", "1.e2",
+                  "1e", "1e+", "1e1.5", "1.2.3", "0x1", "1_0", "- 1", "1 0", "\uff11", "\u0661", "-NaN", "nan", "inf"):
+        bodies += [f'{{"a": {wrong}}}'.encode(), f'{{"a": [2, {{"b": {wrong}}}]}}'.encode()]
     for body in bodies:
         check_error(post(port, body), 400, body)
     # only the announced bytes are judged, and these are no object, although all that was sent is one
