@@ -1,8 +1,10 @@
 """A tiny HTTP service on the standard library."""
 import json
+import re
 import time
 from http.client import HTTPMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 GREETING = {"message": "hello from the sample service"}
 MAX_BODY = 4096
@@ -17,6 +19,19 @@ class Headers(HTTPMessage):
 class Handler(BaseHTTPRequestHandler):
     MessageClass = Headers
     rbufsize = 0  # no byte of a body leaves the socket before its length is judged
+
+    def parse_request(self):
+        stream = self.rfile
+
+        def readline(limit=-1):
+            # the header parser would end a field at a CR without LF; as NUL it stays part of the field
+            return re.sub(rb"\r(?!\n)", b"\0", stream.readline(limit))
+
+        self.rfile = SimpleNamespace(readline=readline)  # parse_request reads the header lines and nothing else
+        try:
+            return super().parse_request()
+        finally:
+            self.rfile = stream
 
     def do_GET(self):
         if self.path == "/":
