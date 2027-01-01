@@ -1,13 +1,13 @@
 # tasks.yaml: written by the planner, stored by the kernel in org.tasks and org.criteria. One entry per task.
 # estimate: the whole ticket, every session of every role from the first to the last, not only this plan's tasks; your order holds the measured figures
 estimate:
-  expected: {tokens: 2850000, usd: 0, hours: 5.7, sessions: 33}
+  expected: {tokens: 3010000, usd: 0, hours: 6.1, sessions: 35}
   at_most: {tokens: 4230000, usd: 0, hours: 8.5, sessions: 49}
   depends_on: >-
-    Used so far: 1,638,853 tokens in 19 sessions, about 86,000 for each. The least, with nothing refused, is 30 sessions
-    and about 2,588,000 tokens: this planning and its review, six for the one hard task and three for the finished
-    feature. The order says 28 because it counts four for the task. Expected adds three sessions for refused rounds,
-    the most adds nineteen. The hours count 7.25 seconds for 1,000 tokens as if every token were written, so they are on the high side for writing and
+    Used so far: 1,803,883 tokens in 21 sessions, about 86,000 for each. The least, with nothing refused, is 32 sessions
+    and about 2,749,000 tokens: this planning and its review, six for the one hard task and three for the finished
+    feature. The order says 30 because it counts four for the task. Expected adds three sessions for refused rounds,
+    the most adds seventeen. The hours count 7.25 seconds for 1,000 tokens as if every token were written, so they are on the high side for writing and
     leave room for the checks (one run of the tests takes about a minute, most of it waiting); waiting for the operator
     is not in them. usd is 0 because the order gives no price, not because it costs nothing.
 decisions: []              # lasting decisions proposed, kept in the ledger: {decision, reason, supersedes}; the kernel gives the id

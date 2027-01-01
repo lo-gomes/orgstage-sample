@@ -240,7 +240,7 @@ None - no command is added or changed; `make run-background`, `make smoke` and `
 | a length behind leading zeros, 5000 of them too | the zeros do not count: with 2 behind them the two bytes are read, with 4097 behind them 413, with nothing behind them it is 0 and gets 400 |
 | spaces or tabs around the length | they do not count (criterion 4) |
 | the bytes ED A0 80, a surrogate written out, in a string | 400: strict UTF-8 does not have them; the escape `\ud800` gets 200 |
-| a header line longer than 65,536 bytes, or more than 100 headers | as today: 431 from `http.server`, before the service's own code runs |
+| a header line longer than 65,536 bytes, or 100 header fields or more (99 are still taken) | as today: 431 from `http.server`, before the service's own code runs |
 | megabytes of headers within those limits | answered as today, with more processor time than today (see External behavior); others are still answered meanwhile |
 | a request line that ends in `HTTP/0.9` | out of scope, operator, AD-903: "Requests in HTTP/0.9 are out of scope: nothing has to be planned or tested for them." Nothing is built or tested for it |
 | `POST /echo` without a protocol version, or with an unknown one | as today: the error of `http.server`, before the service's own code runs |
