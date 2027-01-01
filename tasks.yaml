@@ -116,7 +116,9 @@ tasks:
         test: test_the_readme_lists_healthz
     hard: false
     hard_kinds: []
-    hard_reason: ""
+    hard_reason: >-
+      Not hard: one branch that compares the path with a constant, and one fixed answer. It adds no process, no shared
+      state, no login and no date arithmetic, and nothing the client sends reaches the answer.
     live_command: |-
       make run-background && test "$(curl -sS -w ' %{http_code}' http://127.0.0.1:8080/healthz)" = '{"status": "ok"} 200'
     expected_lines: 110
