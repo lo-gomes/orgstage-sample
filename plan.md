@@ -18,11 +18,12 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 
 | Must never | Mechanism | Criterion |
 | --- | --- | --- |
-| a body stops the service from answering others | P3 | 10, 11, 13 |
+| a body stops the service from answering others | P3 | 10, 11, 12, 13 |
 | anything from a body appears in an error answer | P3 | 9 |
 | a 200 answer carries a key or value that differs from what was sent | P3 | 2, 7 |
 | a body announced as longer than 4096 bytes is read | P3 | 5 |
 | an answer the service gives today changes | P3 | 14, 15 |
+| anything from a body appears in the log | P3 | 17 |
 
 ## External behavior
 <!-- [P1] begins it with what it already tried, or leaves `None - P3` · [P3] completes and may change it. `assumed` blocks.
@@ -35,6 +36,9 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 | Python's `int()` takes `+5` and `1_0`, and raises an error for 5000 digits and for `²`, although `"²".isdigit()` is true | sandbox | 2027-01-01, Python 3.12.3 |
 | `http.server` closes the connection after each answer as long as it speaks HTTP/1.0, which the service does today | sandbox | 2027-01-01, `GET` and `POST` to the service of the repository, each connection ended after the answer |
 | when the service answers without reading the body, a client that has sent up to 100,000 body bytes still gets the answer; one that is still sending 5,000,000 bytes gets a broken pipe | sandbox | 2027-01-01, throwaway handler on loopback, 20 tries for each size: 0 answers lost, and 20 of 20 |
+| a time limit set on a Python socket counts for each read anew, not for the whole body | sandbox | 2027-01-01, Python 3.12.3, throwaway handler with a limit of 2 seconds: 8 bytes sent one per second still got 200 after 7 seconds; with one limit for the whole body the same client got 400 after 2 seconds |
+| an error that nobody catches in a handler is written to the log with its text, and that text can hold parts of the body | sandbox | 2027-01-01, Python 3.12.3: the byte FF in a body left `can't decode byte 0xff in position 7` in the log, a `KeyError` left the whole body |
+| `http.server` lets 5 connections queue; when 50 clients connect in the same instant, one is now and then reset before it gets any answer | sandbox | 2027-01-01, `request_queue_size = 5` in Python's `socketserver.py:444`; throwaway handler: 1 of 300 clients reset, and 0 of 300 with 0.02 seconds between them |
 
 ## Existing tools
 <!-- [P3] added. Open source first, then paid. The spec writer names what it found under Sources. -->
@@ -67,7 +71,7 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 ## Criteria
 <!-- [P1] numbered through all slices, never renumbered; a later round appends -->
 
-"Error answer" means the answers of criteria 4 to 7.
+"Error answer" means the answers of criteria 4 to 7 and 12.
 
 ### S1: a client gets its JSON object back (P1)
 
@@ -80,8 +84,8 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
    - `{"a": 0.12345678901234567890123}` → the same number, not rounded; `{"a": 1e400}` → `1e400`, not `Infinity`
    - `{"a": 1, "a": 2}` → both pairs, the 1 before the 2; `{"a": "\ud800"}` → the same string
    - white space, the way a character is escaped, and the order of different keys may differ
-3. WHEN the body of an allowed length arrives in several pieces THEN the system SHALL answer as if it had arrived in one
-   - `{"a"`, a pause of 1 second, `: 1}` → 200 with `{"a": 1}`
+3. WHEN the body of an allowed length arrives in several pieces within the 10 seconds of criterion 12 THEN the system SHALL answer as if it had arrived in one
+   - `{"a"`, a pause of 1 second, `: 1}` → 200 with `{"a": 1}`; the same with a pause of 8 seconds
 
 ### S2: a client that sends anything else gets a fixed error (P1)
 
@@ -103,17 +107,20 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 8. WHEN the system has sent an error answer THEN it SHALL close the connection
    - the client keeps its side open → it reads the end of the connection within 5 seconds after the answer
 9. An error answer SHALL hold nothing from the body, in its status line, its headers or its content
-   - `{"q7Zx-key": "q7Zx-value"` → 400, and `q7Zx` is nowhere in the raw answer; the same with that text sent as the body of a 411 and of a 413
+   - `{"q7Zx-key": "q7Zx-value"` → 400, and `q7Zx` is nowhere in the raw answer; the same with that text sent as the body of a 411 and of a 413, and as the half that arrived before a 400 of criterion 12
 
 ### S3: everybody else is served as before (P1)
 
 **Acceptance Criteria**
 
 10. WHEN the system has sent an error answer THEN it SHALL answer the next `GET /` of another client with 200 and `{"message": "hello from the sample service"}`, and the next valid `POST /echo` with 200
-    - once after each of 400, 411 and 413
-11. WHILE 50 clients have each announced 8 bytes, sent 4 and kept the connection open, WHEN another client sends `GET /` the system SHALL answer it with 200 within 5 seconds
-12. WHILE a client has announced an allowed length, has not sent all of it and keeps the connection open, the system SHALL wait for the rest and set no time limit
-    - `{"a"`, then `: 1}` 11 seconds later → no answer before the rest, then 200 with `{"a": 1}`
+    - once after each of 400, 411 and 413, and once after the 400 of criterion 12
+11. WHILE 50 clients, connected one after another, have each announced 8 bytes, sent 4 and kept the connection open, WHEN another client sends `GET /` the system SHALL answer it with 200 within 5 seconds
+12. IF a client keeps the connection open and a body of an allowed length has not arrived completely 10 seconds after the end of the request's headers THEN the system SHALL stop waiting and answer 400 as in criterion 6. It is one limit for the whole body, and a piece that arrives does not start it again
+    - `Content-Length: 8`, then `{"a"`, then nothing → the 400 arrives no sooner than 10 and no later than 15 seconds after the headers were sent
+    - `{"a": 1}`, one byte every 2 seconds → the same 400 in the same time, not 200
+    - `Content-Length: 100`, then `{"a": 1}`, then nothing → the same 400, although the part that arrived is a JSON object
+    - 50 such clients, connected one after another → each gets its 400, and no thread that waited for them is left 15 seconds after the last one sent its headers
 13. IF a client leaves before it has sent the announced body THEN the system SHALL end its wait for that client within 5 seconds and go on answering others
     - the client closes the connection, or resets it → the thread that waited has ended, and `GET /` → 200
 14. WHEN a client sends `POST` to anything but exactly `/echo` THEN the system SHALL answer as it does today: 501, `Content-Type: text/html;charset=utf-8`, the status text and the page with `Unsupported method ('POST')`; only the `Date` header may differ
@@ -121,6 +128,14 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 15. WHEN a client sends a method other than `POST` to any path THEN the system SHALL answer as it does today; only the `Date` header may differ
     - `GET /` → 200 with the greeting; `GET /nothing` and `GET /echo` → 404 with `{"error": "not found"}`; `PUT /echo` → 501
 16. The service SHALL import nothing but its own package and Python's standard library
+
+### S4: what strangers send stays out of the log (P1)
+
+**Acceptance Criteria**
+
+17. The log SHALL hold nothing from the body of a `POST /echo`, whatever the answer is and also when there is none. The log is all that the service writes to its standard output and its standard error; `make run-background` puts both into `build/service.log`
+    - a body with `q7Zx` in a key and in a value, once for each of: 200; 400 for a body that is not a JSON object; 400 for a body cut short; 400 of criterion 12; 411; 413; a client that resets the connection after half the body → `q7Zx` is nowhere in the log
+    - `{"q7Zx": "` followed by the byte FF and `"}` → 400, and neither `q7Zx` nor `0xff` is in the log
 
 ## Edge cases
 <!-- [P3] added. Time and dates, races, errors, a process that ends or hangs, sizes, malformed input, a second run. No open row. -->
@@ -134,12 +149,12 @@ client that sends anything else gets a short, fixed error. Everybody else is ser
 | Kind | Criterion, or does not apply, because |
 | --- | --- |
 | input limits | Criteria 4, 5 and 6: a usable length, at most 4096 bytes, one JSON object in UTF-8. Criterion 1 holds the allowed side of the limit. |
-| partial failure | Criteria 3, 7, 12 and 13: a body in pieces, a body cut short, a client that waits, a client that leaves. |
+| partial failure | Criteria 3, 7, 12 and 13: a body in pieces, a body cut short, a body that is not complete after 10 seconds, a client that leaves. |
 | repeats | does not apply, because nothing is kept between requests: the same request gets the same answer. A key repeated inside one object is in criterion 2. |
 | access | does not apply, because the request opens `POST /echo` to strangers and the service has no login today. It goes on listening on 127.0.0.1 only. |
 | order | Criterion 2 for the order inside the object, criteria 4 and 5 for the length being judged before any body. Requests do not depend on each other. |
-| data lifetime | does not apply, because the request asks for nothing to be stored. What the log may hold is left open by the operator (AD-902). |
-| observability | does not apply, because the operator left the log open (AD-902) and nobody asked for more than today's line with address, request line and status. |
+| data lifetime | Criterion 17: nothing from a body stays behind in the log. The request asks for nothing to be stored. |
+| observability | Criterion 17 for what the log must not hold, so a refused body cannot be looked up there. Nobody asked for more than today's line with address, request line and status. |
 | failing dependencies | does not apply, because the service calls no other system and uses the standard library only (criterion 16). |
 | state changes | does not apply, because the service holds no state that a request could change. That one request leaves the next ones unharmed is criterion 10. |
 
@@ -158,8 +173,8 @@ with exit code 22 and status 501 (run on 2027-01-01). `make stop` ends the servi
 
 | Excluded | Why |
 | --- | --- |
-| A time limit for a body that does not arrive, or a limit on how many clients may wait | The operator chose no time limit (AD-901). |
-| A rule for what the log may hold | The operator left it open (AD-902). |
+| A time limit for a connection that sends no request, or does not finish its headers | It holds a thread today too. The question of AD-901 said that this stays as it is, and the answer limits only a half-sent body. |
+| A limit on how many clients may wait at once | Nobody asked for one. The 10 seconds of criterion 12 limit how long each one waits. |
 | Getting the 413 or 411 to a client that goes on sending a large body | The body is not read and the connection is closed, as the request says. Such a client can see a broken connection before it reads the answer (see External behavior). |
 | Reading bodies sent with `Transfer-Encoding: chunked` | The request ties the limit to `Content-Length` and refuses what has no usable one. |
 
@@ -171,14 +186,19 @@ with exit code 22 and status 501 (run on 2027-01-01). `make stop` ends the servi
 | `POST /echo` with a query, such as `/echo?a=1` | It counts as another path and gets today's 501 (criterion 14). | The service compares the whole path today: `GET /?a=1` gets 404. | n |
 | A UTF-8 byte order mark before the object | It gets 400 (criterion 6). | The mark is not part of JSON. The Python documentation says that the RFC prohibits adding it and lets a reader choose whether to ignore it. | n |
 | The same key twice in one object | It gets 200 with both pairs (criterion 2). | It is still a JSON object, and dropping a pair would break "the same keys and values". | n |
+| From when the 10 seconds run, and for what | From the end of the request's headers, once for the whole body (criterion 12). | The question of AD-901 spoke of "a client that needs more than 10 seconds for at most 4096 bytes". A limit for each piece would let a client that sends a byte now and then hold a thread for hours. | n |
 
-**Open questions:** open, none of them blocks: the three rows marked `n` above (a query behind `/echo`, a byte order mark, the same key twice). The defaults hold unless the operator changes them.
+**Open questions:** open, none of them blocks: the four rows marked `n` above (a query behind `/echo`, a byte order mark, the same key twice, from when the 10 seconds run). The defaults hold unless the operator changes them.
 
 ## Answers
 <!-- [P1] `- Q1 <question>: "<reply, word for word>" - criteria 3, 4` (or Assumptions / Out of scope / AD-NNN); or `none - no question was asked` -->
 
-- Q1 (AD-901) What should POST /echo do when a client announces a body of allowed length and then doesn't send all of it, but keeps the connection open?: "POST /echo sets no time limit: it waits until the client sends the rest or leaves, and the service goes on answering others meanwhile." - criteria 11, 12, 13
-- Q2 (AD-902) What must never happen with POST /echo?: "These must never happen: a body stops the service from answering others; anything from a body appears in an error answer; a 200 answer carries a key or value that differs from what was sent; a body announced as longer than 4096 bytes is read; an answer the service gives today changes. What the log may hold is left open." - criteria 2, 5, 7, 9, 10, 11, 13, 14, 15 / Out of scope
+- Q1 (AD-901) What should POST /echo do when a client announces a body of allowed length and then doesn't send all of it, but keeps the connection open?: "a half-sent body (Q1): b, a limit of 10 seconds and then the error that the request already defines." - criteria 3, 8, 11, 12
+- Q2 (AD-902) What must never happen with POST /echo?: "What must never happen (Q2): a, your proposed list, with the log." - criteria 2, 5, 7, 9, 10, 11, 12, 13, 14, 15, 17
+
+Both are from the operator's correction of 2027-01-01, which begins: "My two answers were swapped by mistake. They are:". It
+replaces the answers first recorded under AD-901 (no time limit) and AD-902 (the log left open); those no longer hold.
+The error in Q1 is the 400, because the length was usable and allowed, so the 411 and the 413 do not fit.
 
 ## Differences from the source
 <!-- [P1] or `None - the product matches the source` -->
@@ -189,8 +209,9 @@ None - the product matches the source
 <!-- [P1] -->
 
 - The operator's request "Echo a small JSON object" (F-001) - binding - route, answers, limit, errors, standard library only
-- The operator's answers AD-901 and AD-902 - binding - waiting without a time limit, what must never happen, the log
+- The operator's answers AD-901 and AD-902, as corrected by the operator on 2027-01-01 - binding - the limit of 10 seconds for a half-sent body, what must never happen, the log
 - `service/app.py:8-24` in the repository - what the service answers and logs today
 - https://docs.python.org/3.12/library/http.server.html and https://docs.python.org/3.12/library/json.html - read on 2027-01-01 - how the standard library treats connections, repeated keys, `NaN` and the byte order mark
+- https://docs.python.org/3.12/library/socket.html - read on 2027-01-01 - `settimeout` limits each socket operation
 - Existing tool: httpbin, https://github.com/postmanlabs/httpbin - `httpbin/core.py` read on 2027-01-01 - `POST /post` wraps the JSON in an object with headers and address, and it needs Flask, so it does not do this job
 - Existing tool: mendhak/http-https-echo, https://github.com/mendhak/docker-http-https-echo - README read on 2027-01-01 - returns only the body with `response_body_only=true`, but it is a separate Docker service, and its README names no refusal of bodies that are not JSON objects
