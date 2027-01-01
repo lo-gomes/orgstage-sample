@@ -149,6 +149,36 @@ def test_other_methods_remain_unsupported(port, method, path):
         assert answer.read() != b""
 
 
+@pytest.mark.parametrize("path", ["/"], ids=["criterion-5"])
+def test_post_preserves_legacy_error_reason_and_body(port, path):
+    # An explicit do_POST with a different 501 message changes the reason and body.
+    expected = (
+        b'<!DOCTYPE HTML>\n'
+        b'<html lang="en">\n'
+        b'    <head>\n'
+        b'        <meta charset="utf-8">\n'
+        b'        <title>Error response</title>\n'
+        b'    </head>\n'
+        b'    <body>\n'
+        b'        <h1>Error response</h1>\n'
+        b'        <p>Error code: 501</p>\n'
+        b"        <p>Message: Unsupported method ('POST').</p>\n"
+        b'        <p>Error code explanation: 501 - Server does not support this operation.</p>\n'
+        b'    </body>\n'
+        b'</html>\n'
+    )
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request("POST", path)
+        answer = connection.getresponse()
+        assert answer.status == 501
+        assert answer.reason == "Unsupported method ('POST')"
+        assert answer.headers["Content-Type"] == "text/html;charset=utf-8"
+        assert answer.read() == expected
+    finally:
+        connection.close()
+
+
 @pytest.mark.parametrize("path", ["/", "/nothing"], ids=["criterion-3-root", "criterion-4-not-found"])
 def test_existing_answers_keep_their_content_length(port, path):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
