@@ -102,10 +102,19 @@ def send(sock, data):
         sock.sendall(data)
 
 
-def complete(data):
+def content_size(top):
+    """The Content-Length of an answer, -1 for one that is no number, or None without the field: nothing asks the
+    service for it, and in HTTP/1.0 the end of the connection then ends the content."""
+    found = re.search(rb"(?i)\r\ncontent-length:[ \t]*([^\r]*)", top)
+    if not found:
+        return None
+    return int(found[1]) if found[1].strip().isdigit() else -1
+
+
+def complete(data, ended=None):
     top, separator, content = data.partition(b"\r\n\r\n")
-    size = re.search(rb"(?i)\r\ncontent-length: *(\d+)", top)
-    return bool(separator and size) and len(content) >= int(size[1])
+    size = content_size(top)
+    return bool(separator) and (ended is not None if size is None else len(content) >= size)
 
 
 def receive(sock, seconds, to_the_end=False):
@@ -127,27 +136,27 @@ def receive(sock, seconds, to_the_end=False):
     return data, None
 
 
-def parse(data):
-    """Status, type and content of an answer: as bytes, but the content of an error or a greeting as its object.
-    Three times None for no whole answer, and for one whose Content-Length is not the number of bytes of its
-    content: a client would read the content cut off there."""
-    if not complete(data):
-        return None, None, None
+def parse(data, ended):
+    """Status, type and content of what receive() returned: as bytes, but the content of an error or a greeting as
+    its object. Three times None for no whole answer, and for one whose Content-Length is not the number of bytes of
+    its content: a client would read the content cut off there. An answer without that field is whole once the
+    connection has ended; a reset counts too, because a JSON object that was cut off does not parse."""
     top, _, content = data.partition(b"\r\n\r\n")
-    if len(content) != int(re.search(rb"(?i)\r\ncontent-length: *(\d+)", top)[1]):
+    if not complete(data, ended) or content_size(top) not in (None, len(content)):
         return None, None, None
     status = int(top.split()[1])
     found = re.search(rb"(?i)\r\ncontent-type: *([^\r]*)", top)
     kind = found[1].decode() if found else None
     if kind == "application/json" and (status != 200 or content.startswith(b'{"message"')):
-        content = json.loads(content)
+        with contextlib.suppress(ValueError):  # what is not JSON stays bytes, which equal no expected object
+            content = json.loads(content)
     return status, kind, content
 
 
 def ask(port, fields, body=b"", seconds=5):
     with connect(port) as sock:
         send(sock, head(*fields) + body)
-        return parse(receive(sock, seconds)[0])
+        return parse(*receive(sock, seconds))
 
 
 def echo(port, body, *fields):
@@ -257,7 +266,7 @@ def test_echo_waits_for_a_body_in_pieces(port):
             send(sock, head(length(8)) + b'{"a"')
             time.sleep(pause)  # the pause is what is tested
             send(sock, b": 1}")
-            return as_read(parse(receive(sock, 5)[0]))
+            return as_read(parse(*receive(sock, 5)))
 
     whole = (200, "application/json", reading(b'{"a": 1}'))
     assert together(lambda: in_two_pieces(1), lambda: in_two_pieces(8)) == [whole, whole]
@@ -304,7 +313,8 @@ def test_echo_refuses_a_long_body_without_reading_it(port):
         server.settimeout(20)  # a handler that reads more than there is must not hang the run
         client.sendall(head(length(4097)) + body)
         app.Handler(server, ("127.0.0.1", 0), None)
-        answer = parse(receive(client, 5)[0])
+        server.shutdown(socket.SHUT_WR)  # as the server does once its handler is done
+        answer = parse(*receive(client, 5))
         server.setblocking(False)
         left = b""
         with contextlib.suppress(BlockingIOError):
@@ -346,7 +356,7 @@ def test_echo_refuses_a_body_cut_short(port):
         send(sock, head(length(100)) + b'{"a": 1}')
         sock.shutdown(socket.SHUT_WR)
         data, ended = receive(sock, 5, to_the_end=True)
-    assert parse(data) == NO_OBJECT
+    assert parse(data, ended) == NO_OBJECT
     assert ended == "closed"
 
 
@@ -365,16 +375,16 @@ def test_echo_closes_the_connection_after_an_error(port):
             with connect(port) as sock:
                 send(sock, head(*fields, *extra) + body)
                 data, ended = receive(sock, 5, to_the_end=True)
-            got[name, bool(extra)] = parse(data), ended in ends
+            got[name, bool(extra)] = parse(data, ended), ended in ends
             expected[name, bool(extra)] = answer, True
     assert got == expected
 
 
 def half_and_wait(port, announced, sent):
-    """The raw answer to a body that stays incomplete."""
+    """The raw answer to a body that stays incomplete, and how the connection ended."""
     with connect(port) as sock:
         send(sock, head(length(announced)) + sent)
-        return receive(sock, 20, to_the_end=True)[0]
+        return receive(sock, 20, to_the_end=True)
 
 
 def test_echo_errors_hold_nothing_from_the_body(port):
@@ -382,7 +392,7 @@ def test_echo_errors_hold_nothing_from_the_body(port):
     def raw(fields, body):
         with connect(port) as sock:
             send(sock, head(*fields) + body)
-            return receive(sock, 5, to_the_end=True)[0]
+            return receive(sock, 5, to_the_end=True)
 
     unclosed = SECRET_BODY[:-1]
     answers = {
@@ -391,9 +401,9 @@ def test_echo_errors_hold_nothing_from_the_body(port):
         413: raw([length(5000)], SECRET_BODY.ljust(5000)),
     }
     late = half_and_wait(port, 100, SECRET_BODY)
-    assert {status: parse(data)[0] for status, data in answers.items()} == {400: 400, 411: 411, 413: 413}
-    assert parse(late) == NO_OBJECT
-    assert [data for data in [*answers.values(), late] if SECRET in data] == []
+    assert {status: parse(*answer)[0] for status, answer in answers.items()} == {400: 400, 411: 411, 413: 413}
+    assert parse(*late) == NO_OBJECT
+    assert [data for data, _ in [*answers.values(), late] if SECRET in data] == []
 
 
 def test_others_are_served_after_each_error(port):
@@ -402,13 +412,13 @@ def test_others_are_served_after_each_error(port):
         (NO_OBJECT, lambda: echo(port, b"[1]")),
         (NO_LENGTH, lambda: ask(port, [])),
         (TOO_LONG, lambda: ask(port, [length(4097)])),
-        (NO_OBJECT, lambda: parse(half_and_wait(port, 8, b'{"a"'))),
+        (NO_OBJECT, lambda: parse(*half_and_wait(port, 8, b'{"a"'))),
     ]
     for number, (expected, error) in enumerate(errors):
         assert error() == expected
         with connect(port) as sock:
             send(sock, head(method=b"GET", target=b"/"))
-            assert parse(receive(sock, 5)[0]) == GREETED
+            assert parse(*receive(sock, 5)) == GREETED
         body = b'{"after": %d}' % number
         assert as_read(echo(port, body)) == (200, "application/json", reading(body))
 
@@ -484,7 +494,7 @@ def test_waiting_clients_do_not_hold_up_others(service):
         assert select.select(clients, [], [], 0)[0] == []
         with connect(service.port) as sock:
             send(sock, head(method=b"GET", target=b"/"))
-            assert parse(receive(sock, 5)[0]) == GREETED
+            assert parse(*receive(sock, 5)) == GREETED
         assert select.select(clients, [], [], 0)[0] == []
         assert service.waiting() >= 50
     finally:
@@ -494,10 +504,12 @@ def test_waiting_clients_do_not_hold_up_others(service):
 
 def late_answer(sock, start):
     """The answer, the seconds it took since start, and how the connection ended after it."""
-    data, _ = receive(sock, start + 20 - time.monotonic())
+    data, ended = receive(sock, start + 20 - time.monotonic())
     seconds = time.monotonic() - start
-    ended = receive(sock, 5, to_the_end=True)[1] if complete(data) else None
-    return parse(data), seconds, ended
+    if ended is None and complete(data):
+        rest, ended = receive(sock, 5, to_the_end=True)
+        data += rest
+    return parse(data, ended), seconds, ended
 
 
 def answered(sock, seconds):
@@ -561,7 +573,7 @@ def test_no_thread_is_left_after_ten_seconds(service):
     clients = fifty(service.port, head(length(8)) + b'{"a"')
     last = time.monotonic()
     try:
-        answers = [parse(receive(client, max(last + 20 - time.monotonic(), 0.1))[0]) for client in clients]
+        answers = [parse(*receive(client, max(last + 20 - time.monotonic(), 0.1))) for client in clients]
         assert answers == [NO_OBJECT] * 50
         # the clients are still connected, so it is not their leaving that ends the threads
         gone = service.nobody_waits(max(last + 15 - time.monotonic(), 0))
@@ -592,7 +604,7 @@ def test_echo_stops_waiting_for_a_client_that_left(service):
         assert service.nobody_waits(5), f"the thread is still there after {leave.__name__}"
         with connect(service.port) as sock:
             send(sock, head(method=b"GET", target=b"/"))
-            assert parse(receive(sock, 5)[0]) == GREETED
+            assert parse(*receive(sock, 5)) == GREETED
         if leave is reset:
             assert service.nobody_waits(5)
             assert b"Traceback" not in service.log.read_bytes()
@@ -611,14 +623,14 @@ def test_the_log_holds_nothing_from_a_body(service):
         with connect(port) as sock:
             send(sock, head(length(100)) + SECRET_BODY)
             sock.shutdown(socket.SHUT_WR)
-            return parse(receive(sock, 5)[0])[0]
+            return parse(*receive(sock, 5))[0]
 
     listed = b"[" + SECRET_BODY + b"]"
     got = {
         "200": echo(port, SECRET_BODY)[0],
         "no object": echo(port, listed)[0],
         "cut short": cut_short(),
-        "10 seconds": parse(half_and_wait(port, 100, SECRET_BODY))[0],
+        "10 seconds": parse(*half_and_wait(port, 100, SECRET_BODY))[0],
         "411": ask(port, [], SECRET_BODY)[0],
         "413": ask(port, [length(5000)], SECRET_BODY.ljust(5000))[0],
         "byte FF": echo(port, b'{"q7Zx": "\xff"}')[0],
