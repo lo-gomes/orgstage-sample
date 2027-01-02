@@ -129,10 +129,13 @@ def receive(sock, seconds, to_the_end=False):
 
 def parse(data):
     """Status, type and content of an answer: as bytes, but the content of an error or a greeting as its object.
-    Three times None for no whole answer."""
+    Three times None for no whole answer, and for one whose Content-Length is not the number of bytes of its
+    content: a client would read the content cut off there."""
     if not complete(data):
         return None, None, None
     top, _, content = data.partition(b"\r\n\r\n")
+    if len(content) != int(re.search(rb"(?i)\r\ncontent-length: *(\d+)", top)[1]):
+        return None, None, None
     status = int(top.split()[1])
     found = re.search(rb"(?i)\r\ncontent-type: *([^\r]*)", top)
     kind = found[1].decode() if found else None
@@ -595,6 +598,11 @@ def test_echo_stops_waiting_for_a_client_that_left(service):
             assert b"Traceback" not in service.log.read_bytes()
 
 
+# The byte FF as a log can show it: as it is or decoded as Latin-1, escaped as in the repr of bytes or of a str
+# that stands for it, percent-encoded, or as its two hex digits alone.
+BYTE_FF = re.compile(rb"(?i)\xff|\xc3\xbf|\\xff|\\udcff|\\u00ff|%ff|(?<![0-9a-z])ff(?![0-9a-z])")
+
+
 def test_the_log_holds_nothing_from_a_body(service):
     """Criterion 17."""
     port = service.port
@@ -627,6 +635,7 @@ def test_the_log_holds_nothing_from_a_body(service):
     assert re.search(rb'"POST /echo HTTP/1\.1" 200', log), log
     assert SECRET not in log
     assert b"0xff" not in log
+    assert BYTE_FF.findall(log) == [], log
 
 
 def today(method, status, phrase, kind, content, close=False):
