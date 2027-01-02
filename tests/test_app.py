@@ -226,6 +226,9 @@ def test_echo_answers_with_the_object_it_was_sent(port):
         got[name] = as_read(echo(port, body, *fields))
         expected[name] = 200, "application/json", reading(body)
     assert got == expected
+    with connect(port) as sock:  # http.server takes lines that end in LF alone too
+        send(sock, head(length(10)).replace(b"\r\n", b"\n") + b'{"line":5}')
+        assert as_read(parse(*receive(sock, 5))) == (200, "application/json", reading(b'{"line":5}'))
 
 
 def test_echo_keeps_every_key_and_value(port):
@@ -260,21 +263,22 @@ def together(*jobs):
 
 
 def test_echo_waits_for_a_body_in_pieces(port):
-    """Criterion 3."""
-    def in_two_pieces(pause):
+    """Criterion 3. What a client sends behind the announced bytes is no part of the body."""
+    def in_two_pieces(pause, behind=b""):
         with connect(port) as sock:
             send(sock, head(length(8)) + b'{"a"')
             time.sleep(pause)  # the pause is what is tested
-            send(sock, b": 1}")
+            send(sock, b": 1}" + behind)
             return as_read(parse(*receive(sock, 5)))
 
     whole = (200, "application/json", reading(b'{"a": 1}'))
-    assert together(lambda: in_two_pieces(1), lambda: in_two_pieces(8)) == [whole, whole]
+    got = together(lambda: in_two_pieces(1), lambda: in_two_pieces(8), lambda: in_two_pieces(1, b"[2]"))
+    assert got == [whole, whole, whole]
 
 
 def test_echo_needs_a_usable_length(port):
     """Criteria 4 and 6."""
-    values = [b"", b"-1", b"+2", b"1_0", b"2.0", b"abc", b"0x2", b"\xb2", b"2, 2", b"\xa02"]
+    values = [b"", b"-1", b"+2", b"1_0", b"2.0", b"abc", b"0x2", b"\xb2", b"2, 2", b"\xa02", b"X2", b"2X"]
     unusable = {repr(value): ([b"Content-Length: " + value], b"") for value in values}
     unusable |= {
         "no field": ([], b""),
@@ -544,6 +548,14 @@ def test_echo_stops_waiting_after_ten_seconds(port):
                 send(sock, b'{"a"')
             return late_answer(sock, start)
 
+    def ends_late():
+        with connect(port) as sock:
+            start = time.monotonic()
+            send(sock, head(length(8)) + b'{"a"')
+            if not answered(sock, 9.5):
+                send(sock, b": ")  # two bytes are still missing, so nothing but the limit ends the wait
+            return late_answer(sock, start)
+
     def slow_headers():
         request = head(length(8))
         line = request.index(b"\n") + 1
@@ -559,6 +571,7 @@ def test_echo_stops_waiting_after_ten_seconds(port):
         "one byte every 2 seconds": drips,
         "an object, but 100 announced": lambda: at_once(100, b'{"a": 1}'),
         "first piece after 8 seconds": begins_late,
+        "another piece after 9.5 seconds": ends_late,
         "not one byte": lambda: at_once(8, b""),
         "headers that took 6 seconds": slow_headers,
     }
@@ -658,7 +671,7 @@ def today(method, status, phrase, kind, content, close=False):
     return "\r\n".join(lines).encode() + (b"" if method == "HEAD" else content)
 
 
-def unsupported(method):
+def refused(method, status, message, explanation):
     page = f"""<!DOCTYPE HTML>
 <html lang="en">
     <head>
@@ -667,18 +680,24 @@ def unsupported(method):
     </head>
     <body>
         <h1>Error response</h1>
-        <p>Error code: 501</p>
-        <p>Message: Unsupported method ('{method}').</p>
-        <p>Error code explanation: 501 - Server does not support this operation.</p>
+        <p>Error code: {status}</p>
+        <p>Message: {message}.</p>
+        <p>Error code explanation: {status} - {explanation}.</p>
     </body>
 </html>
 """.encode()
-    return today(method, 501, f"Unsupported method ('{method}')", "text/html;charset=utf-8", page, close=True)
+    return today(method, status, message, "text/html;charset=utf-8", page, close=True)
 
 
-def without_date(port, request):
+def unsupported(method):
+    return refused(method, 501, f"Unsupported method ('{method}')", "Server does not support this operation")
+
+
+def without_date(port, request, ends_sending=False):
     with connect(port) as sock:
         send(sock, request)
+        if ends_sending:
+            sock.shutdown(socket.SHUT_WR)
         data = receive(sock, 5, to_the_end=True)[0]
     return re.sub(rb"\r\nDate: [^\r]*", b"", data, count=1)
 
@@ -708,6 +727,23 @@ def test_other_methods_are_answered_as_before(port):
     }
     got = {(m, t): without_date(port, head(method=m.encode(), target=t.encode())) for m, t in expected}
     assert got == expected
+
+
+def test_header_lines_are_taken_as_before(port):
+    """Criterion 15: how a header line ends, and the 65536 bytes it may have, decide as they do today."""
+    start = b"GET / HTTP/1.1\r\n"
+    unfinished = start + b"X: ".ljust(65536, b"a")
+    with_bare_cr = start + b"X: a\r".ljust(65534, b"a") + b"\r\n\r\n"
+    greeting = today("GET", 200, "OK", "application/json", b'{"message": "hello from the sample service"}')
+    too_long = refused("GET", 431, "Line too long", "got more than 65536 bytes when reading header line")
+    got = {
+        "LF alone": without_date(port, b"GET / HTTP/1.1\nHost: test\nX: a\n\n"),
+        "65536 bytes, then the end of the sending": without_date(port, unfinished, ends_sending=True),
+        "65536 bytes with a bare CR": without_date(port, with_bare_cr),
+        # the client keeps its side open and sends no line end: the answer must not wait for one
+        "65537 bytes without an end": without_date(port, unfinished + b"a"),
+    }
+    assert got == {**dict.fromkeys(got, greeting), "65537 bytes without an end": too_long}
 
 
 def test_the_service_imports_only_the_standard_library():
